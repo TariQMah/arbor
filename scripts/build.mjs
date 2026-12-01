@@ -6,7 +6,7 @@ mkdirSync('dist/ui', { recursive: true });
 const common = { bundle: true, sourcemap: true, logLevel: 'info', target: 'es2023' };
 await Promise.all([
   build({ ...common, entryPoints: ['src/main/main.ts'], outfile: 'dist/main.js', platform: 'node', format: 'cjs',
-    external: ['electron', '@ghostery/*'] }),
+    external: ['electron', '@ghostery/*', 'electron-chrome-web-store'] }),
   build({ ...common, entryPoints: ['src/preload/ui.ts'], outfile: 'dist/preload-ui.js', platform: 'node', format: 'cjs',
     external: ['electron'] }),
   build({ ...common, entryPoints: ['src/renderer/app.ts'], outfile: 'dist/ui/app.js', platform: 'browser', format: 'iife' }),

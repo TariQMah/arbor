@@ -16,6 +16,7 @@ import { pwnedCount } from './security/breach';
 import { loadPolicy, isDomainBlocked, POLICY_SETTING_KEYS, type Policy } from './policy';
 import { Keymap } from './keymap';
 import { accelFrom, COMMANDS } from '../shared/accel';
+import { ExtensionHost } from './extensions';
 
 const SIDEBAR = 264;
 const PAD = 8;
@@ -94,6 +95,7 @@ export class Browser {
   private policySources: string[];
   private perms: PermissionManager;
   private shield: Shield;
+  private extensions: ExtensionHost;
 
   constructor(private pagesDir: string, uiDir: string, preload: string) {
     ({ policy: this.policy, sources: this.policySources } = loadPolicy());
@@ -129,7 +131,9 @@ export class Browser {
     this.win.on('resize', () => this.layout());
     this.win.on('maximize', () => this.pushState());
     this.win.on('unmaximize', () => this.pushState());
-    this.win.on('closed', () => this.persistAll());
+    this.win.on('closed', () => void this.shutdown());
+
+    this.extensions = new ExtensionHost();
 
     this.registerIpc();
     this.restore();
@@ -170,7 +174,7 @@ export class Browser {
   private wake(tab: Tab): WebContentsView {
     if (tab.view) return tab.view;
     const partition = `persist:space-${tab.spaceId}`;
-    this.prepareSession(session.fromPartition(partition));
+    this.prepareSession(session.fromPartition(partition), tab.spaceId);
     const view = new WebContentsView({
       webPreferences: { partition, sandbox: true, contextIsolation: true, nodeIntegration: false, safeDialogs: true, spellcheck: true },
     });
@@ -351,11 +355,12 @@ export class Browser {
   }
 
   // ───────────────────────────── sessions ─────────────────────────────
-  private prepareSession(ses: Session): void {
+  private prepareSession(ses: Session, spaceId: string): void {
     if (this.sessions.has(ses)) return;
     this.sessions.add(ses);
     ses.setUserAgent(cleanUA(ses.getUserAgent()));
     this.shield.attach(ses);
+    this.extensions.attach(ses);
     ses.setPermissionRequestHandler((wc, perm, cb, details) => {
       void this.perms.request(wc, perm, details as { requestingUrl?: string; mediaTypes?: string[] }).then(cb);
     });
@@ -638,6 +643,21 @@ export class Browser {
     this.saved.save();
   }
 
+  /**
+   * WebContentsView pages are NOT destroyed when their window closes; they must be closed explicitly,
+   * and the quit must wait until they are gone, otherwise Chromium's shutdown waits on them forever
+   * (this surfaced once extensions began holding tab references).
+   */
+  async shutdown(timeoutMs = 3000): Promise<void> {
+    this.persistAll();
+    const pages = [this.glance?.view.webContents, ...this.tabs.map(t => t.view?.webContents), this.ui.webContents]
+      .filter((wc): wc is WebContents => !!wc && !wc.isDestroyed());
+    this.glance = undefined;
+    const gone = pages.map(wc => new Promise<void>(r => { wc.once('destroyed', () => r()); wc.close({ waitForBeforeUnload: false }); }));
+    await Promise.race([Promise.all(gone), new Promise(r => setTimeout(r, timeoutMs))]);
+    if (process.env.ARBOR_SELFTEST) console.log('[quit] pages still alive:', pages.filter(wc => !wc.isDestroyed()).length);
+  }
+
   persistAll(): void {
     this.persist();
     this.saved.flush(); this.settings.flush(); this.trail.flush(); this.savedTrails.flush(); this.perms.flush(); this.keymap.flush();
@@ -694,6 +714,16 @@ export class Browser {
     this.promoteGlance(true); await wait(1500); await shot('7-split');
     this.unsplit();
     this.navigate('https://paypa1-secure-login.com/'); await wait(2500); await shot('5-phish');
+    try {
+      const ses = this.active!.view!.webContents.session;
+      await this.extensions.install('eimadpbcbfnmbkopoojfekhnkhdbieeh'); // Dark Reader
+      await wait(2000);
+      console.log('[selftest] extensions: ' + JSON.stringify(ses.extensions.getAllExtensions().map(e => ({ name: e.name, id: e.id, version: e.version }))));
+      this.navigate('https://en.wikipedia.org/wiki/Mycelium'); await wait(4000);
+      await shot('8-extension');
+    } catch (err) {
+      console.log('[selftest] extension error: ' + (err instanceof Error ? err.stack ?? err.message : String(err)));
+    }
     console.log('[selftest] done');
     app.quit();
   }

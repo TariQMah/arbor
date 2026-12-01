@@ -30,6 +30,12 @@ if (!app.requestSingleInstanceLock()) {
     if (url) browser.openExternalUrl(url);
     if (process.env.ARBOR_SELFTEST) void browser.selfTest(process.env.ARBOR_SELFTEST);
   });
-  app.on('before-quit', () => browser?.persistAll());
+  // Pause the quit until every page is really destroyed (see Browser.shutdown).
+  let pagesClosed = false;
+  app.on('before-quit', e => {
+    if (pagesClosed || !browser) return;
+    e.preventDefault();
+    void browser.shutdown().finally(() => { pagesClosed = true; app.quit(); });
+  });
   app.on('window-all-closed', () => app.quit());
 }
