@@ -52,7 +52,6 @@ export function trailToMarkdown(t: SavedTrail): string {
     if (!byId.has(e.from) || !byId.has(e.to)) continue;
     (kids.get(e.from) ?? kids.set(e.from, []).get(e.from)!).push(e.to);
   }
-
   const lines: string[] = [];
   const seen = new Set<string>();
   const item = (id: string, depth: number) => {
@@ -73,10 +72,20 @@ export function trailToMarkdown(t: SavedTrail): string {
     seen.add(n.id);
     item(n.id, 0);
   }
-
   const day = new Date(t.createdAt).toISOString().slice(0, 10);
   const name = t.name.replace(/[\r\n]+/g, ' ');
   return `# ${name}\n\n> Saved from Arbor on ${day} · ${t.nodes.length} pages\n\n${lines.join('\n')}\n`;
+}
+
+/** JSON export of a saved trail: the full trail (name, timestamps, nodes, edges) as pretty-printed JSON. */
+export function trailToJSON(t: SavedTrail): string {
+  return JSON.stringify({
+    name: t.name,
+    createdAt: new Date(t.createdAt).toISOString(),
+    rootId: t.rootId,
+    nodes: t.nodes,
+    edges: t.edges,
+  }, null, 2) + '\n';
 }
 
 /** File-name friendly version of a trail name. */
