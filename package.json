@@ -25,7 +25,8 @@
     ],
     "linux": {
       "target": [
-        "AppImage"
+        "AppImage",
+        "deb"
       ],
       "category": "Network;WebBrowser",
       "icon": "assets/icon.png",
@@ -33,13 +34,27 @@
         "x-scheme-handler/http",
         "x-scheme-handler/https",
         "text/html"
-      ]
+      ],
+      "maintainer": "Aditya Aravind <https://github.com/adityaaravind>",
+      "synopsis": "Browser with a live trail graph and a built-in security center"
     },
     "win": {
       "target": [
-        "nsis"
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
       ],
-      "icon": "assets/icon.png"
+      "icon": "assets/icon.png",
+      "artifactName": "Arbor-${version}-win-${arch}.${ext}"
     },
     "nsis": {
       "oneClick": false,
@@ -58,7 +73,9 @@
       ],
       "category": "public.app-category.productivity",
       "icon": "assets/icon.png",
-      "identity": null
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false
     },
     "artifactName": "Arbor-${version}-${arch}.${ext}",
     "directories": {
@@ -71,7 +88,21 @@
         "repo": "arbor",
         "releaseType": "prerelease"
       }
-    ]
+    ],
+    "deb": {
+      "artifactName": "arbor_${version}_${arch}.${ext}",
+      "depends": [
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libuuid1",
+        "libsecret-1-0"
+      ]
+    }
   },
   "dependencies": {
     "@ghostery/adblocker-electron": "^2.20.3",

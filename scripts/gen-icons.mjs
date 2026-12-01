@@ -2,7 +2,7 @@
 // Usage: node scripts/gen-icons.mjs   (edit NAMES, then re-run)
 import { readFileSync, writeFileSync } from 'node:fs';
 const NAMES = [
-  'arrow-left', 'arrow-right', 'rotate-cw', 'x', 'plus', 'search', 'lock', 'lock-open', 'shield', 'shield-check', 'shield-alert',
+  'arrow-left', 'arrow-right', 'arrow-up-right', 'rotate-cw', 'x', 'plus', 'search', 'lock', 'lock-open', 'shield', 'shield-check', 'shield-alert',
   'triangle-alert', 'waypoints', 'command', 'panel-left', 'columns-2', 'volume-2', 'volume-x', 'ellipsis', 'puzzle', 'download',
   'refresh-cw', 'minus', 'square', 'copy', 'git-fork', 'bookmark', 'trash-2', 'pencil', 'external-link', 'keyboard', 'settings',
   'eye', 'key-round', 'globe', 'pin', 'pin-off', 'moon', 'sun', 'check', 'chevron-right', 'chevron-down', 'file-down', 'clipboard',

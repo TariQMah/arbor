@@ -2,6 +2,7 @@
 export const ICONS: Record<string, string> = {
   'arrow-left': "<path d=\"m12 19-7-7 7-7\" /><path d=\"M19 12H5\" />",
   'arrow-right': "<path d=\"M5 12h14\" /><path d=\"m12 5 7 7-7 7\" />",
+  'arrow-up-right': "<path d=\"M7 7h10v10\" /><path d=\"M7 17 17 7\" />",
   'rotate-cw': "<path d=\"M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8\" /><path d=\"M21 3v5h-5\" />",
   'x': "<path d=\"M18 6 6 18\" /><path d=\"m6 6 12 12\" />",
   'plus': "<path d=\"M5 12h14\" /><path d=\"M12 5v14\" />",

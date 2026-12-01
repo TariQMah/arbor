@@ -34,6 +34,7 @@
     </div>
     <form id="urlform" class="urlbar nodrag">
       <button type="button" id="siteshield" class="site-ind" title="Site security"></button>
+      <span id="engchip" class="hidden"></span>
       <div class="urlstack">
         <input id="url" spellcheck="false" autocomplete="off" placeholder="Search or enter address">
         <span id="urlpretty" aria-hidden="true"></span>
@@ -51,7 +52,9 @@
     </div>
   </header>
 
+  <img id="suggest-bg" class="hidden" alt="">
   <section id="banners"></section>
+  <div id="suggest" class="hidden" role="listbox"></div>
   <div id="splitter" class="hidden" title="Drag to resize"></div>
   <div id="glance" class="hidden">
     <img id="glance-bg" alt="">

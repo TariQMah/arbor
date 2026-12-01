@@ -422,3 +422,41 @@ body.compact:not(.peek) #glance { left: 8px; }
 .sec-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; }
 .sec-head p { margin-bottom: 0; }
 .sec-head .btn { flex: none; margin-top: 2px; }
+
+/* ───────── address-bar suggestions and keyword chip ───────── */
+#engchip {
+  flex: none; max-width: 180px; height: 20px; margin-left: 2px; padding: 0 8px; border-radius: 999px;
+  display: flex; align-items: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); font-size: 11px; font-weight: 500;
+}
+#suggest-bg { position: fixed; z-index: 0; object-fit: cover; object-position: top left; }
+#suggest {
+  position: fixed; top: calc(var(--toolbar) + 4px); z-index: 6; padding: 6px; overflow-y: auto;
+  max-height: calc(7 * 34px + 12px); background: var(--surface); border: 1px solid var(--line-strong);
+  border-radius: var(--r-panel); box-shadow: 0 16px 40px rgba(0, 0, 0, .4);
+}
+#suggest .pr { cursor: pointer; }
+#suggest .pr .t { color: var(--fg); }
+#suggest .sg-ic { width: 16px; height: 16px; flex: none; display: grid; place-items: center; color: var(--fg3); }
+#suggest .sg-ic .i { width: 16px; height: 16px; color: var(--fg3); }
+#suggest .sg-ic img { width: 16px; height: 16px; object-fit: contain; border-radius: 3px; }
+#suggest .sg-hint { flex: none; font-size: 11px; color: var(--fg3); padding: 1px 6px; border: 1px solid var(--line); border-radius: 4px; }
+
+/* ───────── search engines (Security Center) ───────── */
+.field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.field > span { color: var(--fg2); font-size: 12px; }
+.field > span .muted { font-size: 11px; }
+.eng-form { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; margin: 4px 0 12px; border: 1px solid var(--line-strong); border-radius: var(--r-row); background: var(--surface-2); }
+.eng-form input { width: 100%; height: 30px; padding: 0 10px; border-radius: var(--r-ctl); background: var(--bg); border: 1px solid var(--line); outline: 0; }
+.eng-form input:focus { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 1px; }
+.ferr { font-style: normal; font-size: 12px; color: var(--danger); }
+.eng { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.eng:last-child { border-bottom: 0; }
+.eng-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.eng-name { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--fg); font-weight: 500; }
+.eng-name > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.eng-name .kw { flex: none; font: 11px/1 var(--mono); color: var(--fg2); padding: 3px 7px; border-radius: 999px; background: var(--surface-3); }
+.eng-url { font: 11px var(--mono); color: var(--fg3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.eng-act { display: flex; align-items: center; gap: 6px; flex: none; }
+.eng-note { margin-bottom: 8px; }
+.eng-foot { margin: 12px 0 0; }

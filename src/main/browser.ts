@@ -20,6 +20,7 @@ import { ExtensionHost, type ExtManifest, type InstallRequest } from './extensio
 import { Updater } from './updater';
 import { classifyManifest, isExtensionAllowed } from '../shared/extension-risk';
 import { SPACE_ICONS } from '../renderer/icons';
+import { BUILTIN_ENGINES, looksLikeUrl, urlFromInput, resolveSearch, validateEngine, rankSuggestions, matchKeyword, type SearchEngine, type Suggestion, type SuggestItem } from '../shared/search';
 
 const SIDEBAR = 264;
 /** Height of the top bar (address field, navigation, extension buttons). The page starts below it. */
@@ -29,13 +30,8 @@ const SLEEP_AFTER_MS = 30 * 60_000;
 const NEWTAB = 'arbor://pages/newtab.html';
 const DANGEROUS_EXT = /\.(exe|msi|scr|bat|cmd|com|pif|ps1|vbs|vbe|jse?|jar|wsf|hta|lnk|dmg|pkg|apk|appimage|sh|run|deb|rpm)$/i;
 
-export const SEARCH_ENGINES: Record<string, string> = {
-  duckduckgo: 'https://duckduckgo.com/?q=%s',
-  google: 'https://www.google.com/search?q=%s',
-  brave: 'https://search.brave.com/search?q=%s',
-  startpage: 'https://www.startpage.com/do/search?q=%s',
-  bing: 'https://www.bing.com/search?q=%s',
-};
+/** An engine as the UI sees it: built-in, the user's own, or one the organization manages. */
+export type EngineRow = SearchEngine & { managed: boolean };
 
 export interface Space { id: string; name: string; color: string; icon: string }
 interface Tab {
@@ -59,10 +55,12 @@ interface Tab {
 interface Settings {
   httpsOnly: boolean; blockTrackers: boolean; phishingProtection: boolean; searchEngine: string;
   compact: boolean; siteAllowlist: string[]; httpsExceptions: string[]; autoUpdate: boolean;
+  /** The user's own engines. Built-in engines come from BUILTIN_ENGINES; searchEngine holds the default id. */
+  searchEngines: SearchEngine[];
 }
 const DEFAULT_SETTINGS: Settings = {
   httpsOnly: true, blockTrackers: true, phishingProtection: true, searchEngine: 'duckduckgo',
-  compact: false, siteAllowlist: [], httpsExceptions: [], autoUpdate: true,
+  compact: false, siteAllowlist: [], httpsExceptions: [], autoUpdate: true, searchEngines: [],
 };
 /** Space icons are Lucide names from SPACE_ICONS. Older builds stored emoji; map those, anything unknown becomes 'circle'. */
 const LEGACY_SPACE_ICONS: Record<string, string> = { '🌿': 'leaf', '💼': 'briefcase', '🧭': 'compass' };
@@ -95,6 +93,9 @@ export class Browser {
   private popup?: { view: WebContentsView; id: string; anchor: { x: number; y: number; width: number; height: number } };
   /** Split view: two tabs of the same space side by side. ratio = left pane share. */
   private split?: { a: number; b: number; ratio: number };
+  /** True while the address-bar suggestions are open: the page is hidden behind a still capture of itself. */
+  private suggesting = false;
+  private suggestToken = 0;
 
   private settings = new JsonStore<Settings>('settings', DEFAULT_SETTINGS);
   private saved = new JsonStore<{ spaces: Space[]; activeSpaceId: string; tabs: { url: string; title: string; favicon?: string; spaceId: string; pinned: boolean }[] }>(
@@ -184,6 +185,93 @@ export class Browser {
     return (k in p ? p[k] : this.settings.data[k]) as Settings[K];
   }
   private lockedKeys(): string[] { return POLICY_SETTING_KEYS.filter(k => k in this.policy); }
+
+  // ───────────────────────────── search engines ─────────────────────────────
+  private customEngines(): SearchEngine[] {
+    const list = this.settings.data.searchEngines;
+    return Array.isArray(list) ? list : [];
+  }
+  /** Engines the organization adds through policy. Invalid entries and keyword clashes are skipped. */
+  private managedEngines(): SearchEngine[] {
+    const out: SearchEngine[] = [];
+    (this.policy.searchEngines ?? []).forEach((e, i) => {
+      const draft = { name: String(e?.name ?? ''), url: String(e?.url ?? ''), keyword: e?.keyword };
+      const existing = [...BUILTIN_ENGINES, ...out];
+      if (validateEngine(draft, existing)) { console.warn('[policy] skipped search engine', draft.name); return; }
+      const kw = draft.keyword?.trim();
+      out.push({ id: `managed-${i}`, name: draft.name.trim(), url: draft.url.trim(), ...(kw && !existing.some(x => x.keyword?.toLowerCase() === kw.toLowerCase()) ? { keyword: kw } : {}) });
+    });
+    return out;
+  }
+  engineRows(): EngineRow[] {
+    return [
+      ...BUILTIN_ENGINES.map(e => ({ ...e, managed: false })),
+      ...this.customEngines().map(e => ({ ...e, managed: false })),
+      ...this.managedEngines().map(e => ({ ...e, managed: true })),
+    ];
+  }
+  /** Saves a new engine (id undefined) or edits a custom one. Returns the error to show, or null. */
+  private saveEngine(id: string | undefined, input: { name?: string; url?: string; keyword?: string }): string | null {
+    const list = this.customEngines();
+    const current = id ? list.find(x => x.id === id) : undefined;
+    if (id && !current) return 'That engine cannot be edited.';
+    const draft = {
+      name: (input.name ?? current?.name ?? '').trim(),
+      url: (input.url ?? current?.url ?? '').trim(),
+      keyword: (input.keyword ?? current?.keyword ?? '').trim().toLowerCase() || undefined,
+    };
+    const err = validateEngine(draft, this.engineRows(), id);
+    if (err) return err;
+    if (current) {
+      current.name = draft.name; current.url = draft.url; current.keyword = draft.keyword;
+    } else {
+      this.settings.data.searchEngines = [...list, { id: `custom-${Date.now().toString(36)}`, ...draft }];
+    }
+    this.settings.save(); this.pushState();
+    return null;
+  }
+  private removeEngine(id: string): void {
+    const list = this.customEngines();
+    if (!list.some(x => x.id === id)) return;
+    this.settings.data.searchEngines = list.filter(x => x.id !== id);
+    if (this.settings.data.searchEngine === id) this.settings.data.searchEngine = 'duckduckgo';
+    this.settings.save(); this.pushState();
+  }
+  private setDefaultEngine(id: string): string | null {
+    if (this.lockedKeys().includes('searchEngine')) return 'Managed by your organization.';
+    if (!this.engineRows().some(e => e.id === id)) return 'That engine is not available.';
+    this.settings.data.searchEngine = id;
+    this.settings.save(); this.pushState();
+    return null;
+  }
+
+  /**
+   * Address-bar suggestions. Open tabs (all spaces), the trail history and saved-trail pages are ranked locally.
+   * Nothing is sent over the network: the search and URL rows are only the address the user would load.
+   */
+  suggest(raw: string): Suggestion[] {
+    const q = raw.trim();
+    if (!q) return [];
+    const engines = this.engineRows();
+    const routed = matchKeyword(q, engines);
+    const out: Suggestion[] = [];
+    if (looksLikeUrl(q)) out.push({ kind: 'url', title: q, url: urlFromInput(q) });
+    const r = resolveSearch(q, engines, this.setting('searchEngine'));
+    out.push({ kind: 'search', title: `Search ${r.engine.name} for “${r.query}”`, url: r.url, engine: r.engine.id });
+    if (routed) return out;   // a keyword query is about the engine, not the local history
+
+    const items: SuggestItem[] = [];
+    for (const t of this.tabs) {
+      if (t.url === NEWTAB || t.url.startsWith('arbor:')) continue;
+      items.push({ kind: 'tab', title: t.title || prettyUrl(t.url), url: t.url, tabId: t.id, favicon: t.favicon });
+    }
+    const byRecent = <T extends { last?: number; lastVisit?: number }>(a: T, b: T) => (b.last ?? b.lastVisit ?? 0) - (a.last ?? a.lastVisit ?? 0);
+    const history = this.trail.snapshot().nodes.sort(byRecent).slice(0, 2000);
+    for (const n of history) items.push({ kind: 'history', title: n.title || n.url, url: n.url, visits: n.visits, lastVisit: n.last, favicon: n.favicon });
+    const saved = this.savedTrails.allNodes().sort(byRecent).slice(0, 2000);
+    for (const n of saved) items.push({ kind: 'trail', title: n.title || n.url, url: n.url, visits: n.visits, lastVisit: n.last, favicon: n.favicon });
+    return [...out, ...rankSuggestions(q, items, 7 - out.length)];
+  }
 
   // ───────────────────────────── tabs ─────────────────────────────
   get activeSpaceId(): string { return this.saved.data.activeSpaceId; }
@@ -285,11 +373,8 @@ export class Browser {
   private resolveInput(input: string): string {
     const s = input.trim();
     if (!s) return NEWTAB;
-    if (/^(https?|file|arbor|about|chrome|chrome-extension|view-source):/i.test(s)) return s;
-    if (/^(localhost|\d{1,3}(\.\d{1,3}){3}|\[[0-9a-f:]+\])(:\d+)?(\/|$)/i.test(s)) return `http://${s}`;
-    if (!/\s/.test(s) && /^[^\s/]+\.[a-z]{2,}(:\d+)?(\/.*)?$/i.test(s)) return `https://${s}`;
-    const tpl = SEARCH_ENGINES[this.setting('searchEngine')] ?? SEARCH_ENGINES.duckduckgo;
-    return tpl.replace('%s', encodeURIComponent(s));
+    if (looksLikeUrl(s)) return urlFromInput(s);
+    return resolveSearch(s, this.engineRows(), this.setting('searchEngine')).url;
   }
 
   // ───────────────────────────── per-tab wiring ─────────────────────────────
@@ -458,7 +543,7 @@ export class Browser {
     const active = this.active;
     const c = this.contentRect();
     const split = this.split && active && (active.id === this.split.a || active.id === this.split.b) && !this.fullscreen ? this.split : undefined;
-    const hidePages = this.overlay || !!this.glance;
+    const hidePages = this.overlay || !!this.glance || this.suggesting;
     for (const t of this.tabs) {
       if (!t.view) continue;
       let show = !hidePages && (t === active || (!!split && (t.id === split.a || t.id === split.b)));
@@ -475,7 +560,7 @@ export class Browser {
     }
     if (this.glance) {
       this.glance.view.setBounds(this.glanceRect());
-      this.glance.view.setVisible(!this.overlay);
+      this.glance.view.setVisible(!this.overlay && !this.suggesting);
     }
     // Tabs woken after the popup opened are added on top of it; re-adding moves the popup back to the top.
     if (this.popup) this.win.contentView.addChildView(this.popup.view);
@@ -914,6 +999,31 @@ export class Browser {
     await wait(300); await shot('11-updates');
     await this.ui.webContents.executeJavaScript("document.getElementById('sec-close').click()");
     await wait(300);
+    // Search engines and address-bar suggestions. Everything goes through the UI's own IPC (window.arbor.call).
+    const js = (code: string) => this.ui.webContents.executeJavaScript(code);
+    const added = await js(`window.arbor.call('addEngine', { name: 'SearXNG (example)', url: 'https://searx.example.org/search?q=%s', keyword: 'sx' })`);
+    console.log(`[selftest] add engine: ${added ?? 'ok'}`);
+    const info = await js(`window.arbor.call('listEngines')`) as { engines: unknown[] };
+    console.log(`[selftest] engines: ${info.engines.length}`);
+    this.ui.webContents.focus();
+    await js(`(() => { const u = document.getElementById('url'); u.focus(); u.value = 'gra'; u.dispatchEvent(new Event('input')); })()`);
+    await wait(800); await shot('12-suggest');
+    console.log(`[selftest] suggest open: ${await js(`!document.getElementById('suggest').classList.contains('hidden')`)}`);
+    await js(`document.getElementById('url').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    await wait(200);
+    console.log(`[selftest] suggest closed after Escape: ${await js(`document.getElementById('suggest').classList.contains('hidden')`)}`);
+    await js(`(() => { const u = document.getElementById('url'); u.focus(); u.value = 'w mycelium'; })()`);
+    console.log(`[selftest] resolve "w mycelium" -> ${this.resolveInput('w mycelium')}`);
+    console.log(`[selftest] resolve "node.js tutorial" -> ${this.resolveInput('node.js tutorial')}`);
+    await js(`document.getElementById('url').blur()`);
+    await js(`document.getElementById('open-security').click()`);
+    await wait(600);
+    await js(`document.querySelector('[data-sec=protection]').click()`);
+    await wait(800);
+    await js(`document.getElementById('search-sec').scrollIntoView({ block: 'start' })`);
+    await wait(300); await shot('13-search-settings');
+    await js(`document.getElementById('sec-close').click()`);
+    await wait(300);
     console.log('[selftest] done');
     app.quit();
   }
@@ -984,6 +1094,32 @@ export class Browser {
       splitWith: (id: number) => this.splitWith(id),
       unsplit: () => this.unsplit(),
       setSplitRatio: (r: number) => { if (this.split) { this.split.ratio = Math.min(0.8, Math.max(0.2, r)); this.layout(); } },
+      /**
+       * Address-bar suggestions sit over the page. The page is hidden while they are open and a still capture of it
+       * stands in, so the page stays visible behind the list without a live view drawing over it.
+       */
+      setSuggestOpen: async (open: boolean) => {
+        const token = ++this.suggestToken;
+        if (!open) {
+          if (this.suggesting) { this.suggesting = false; this.layout(); }
+          return null;
+        }
+        if (this.suggesting) return null;
+        let backdrop = '';
+        try {
+          const img = await this.active?.view?.webContents.capturePage();
+          if (img && !img.isEmpty()) backdrop = `data:image/jpeg;base64,${img.toJPEG(70).toString('base64')}`;
+        } catch { /* no page to capture */ }
+        if (token !== this.suggestToken) return null;   // closed while capturing
+        this.suggesting = true; this.layout();
+        return { backdrop, rect: this.contentRect() };
+      },
+      suggest: (query: string) => this.suggest(String(query ?? '')),
+      listEngines: () => ({ engines: this.engineRows(), defaultId: this.setting('searchEngine'), locked: this.lockedKeys().includes('searchEngine') }),
+      addEngine: (e: { name: string; url: string; keyword?: string }) => this.saveEngine(undefined, e),
+      updateEngine: (id: string, patch: { name?: string; url?: string; keyword?: string }) => this.saveEngine(id, patch),
+      removeEngine: (id: string) => this.removeEngine(id),
+      setDefaultEngine: (id: string) => this.setDefaultEngine(id),
       setOverlay: (on: boolean) => { if (on) this.closePopup(); this.overlay = on; this.layout(); if (!on) this.active?.view?.webContents.focus(); },
       listActions: () => this.extensions.actions(),
       openActionPopup: (id: string, rect: { x: number; y: number; width: number; height: number }) => this.openActionPopup(id, rect),
@@ -1068,7 +1204,7 @@ export class Browser {
         this.settings.save(); this.pushState();
       },
       resetSettings: () => {
-        this.settings.data = { ...DEFAULT_SETTINGS, siteAllowlist: [], httpsExceptions: [] };
+        this.settings.data = { ...DEFAULT_SETTINGS, siteAllowlist: [], httpsExceptions: [], searchEngines: [] };
         this.keymap.reset();
         this.settings.save(); this.layout(); this.pushState();
         this.updater.start();

@@ -16,6 +16,11 @@ export class SavedTrails {
     return [...this.store.data.trails].sort((a, b) => b.createdAt - a.createdAt).map(summary);
   }
 
+  /** Every page saved in any trail, for address-bar suggestions. */
+  allNodes(): TNode[] {
+    return this.store.data.trails.flatMap(t => t.nodes);
+  }
+
   get(id: string): SavedTrail | undefined {
     return this.store.data.trails.find(t => t.id === id);
   }

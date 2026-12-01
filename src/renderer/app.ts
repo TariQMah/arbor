@@ -100,16 +100,152 @@ function prettyHtml(u?: string): string {
     return `<b>${esc(x.host.replace(/^www\./, ''))}</b>${esc(rest)}`;
   } catch { return esc(u); }
 }
-urlInput.addEventListener('focus', () => { const t = activeTab(); urlInput.value = t && !t.url.startsWith(NEWTAB) ? t.url : ''; urlInput.select(); });
-urlInput.addEventListener('blur', () => { urlInput.value = displayUrl(activeTab()?.url); $('#urlpretty').innerHTML = prettyHtml(activeTab()?.url); });
-urlInput.addEventListener('keydown', e => { if (e.key === 'Escape') { urlInput.blur(); api.call('focusPage'); } });
+urlInput.addEventListener('focus', () => {
+  const t = activeTab(); urlInput.value = t && !t.url.startsWith(NEWTAB) ? t.url : ''; urlInput.select();
+  void refreshEngines();
+});
+urlInput.addEventListener('blur', () => {
+  urlInput.value = displayUrl(activeTab()?.url); $('#urlpretty').innerHTML = prettyHtml(activeTab()?.url);
+  clearChip();
+  setTimeout(() => { if (document.activeElement !== urlInput) closeSuggest(); }, 120);
+});
+urlInput.addEventListener('input', () => {
+  // "w " (a keyword and a space) turns into a chip, so the query after it goes to that engine.
+  if (!chip) {
+    const m = /^!?(\S+) $/.exec(urlInput.value);
+    const hit = m ? engineByKeyword(m[1]!) : undefined;
+    if (hit) { chip = hit; urlInput.value = ''; renderChip(); }
+  }
+  scheduleSuggest();
+});
+urlInput.addEventListener('keydown', e => {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if (sugOpen) { e.preventDefault(); moveSuggest(e.key === 'ArrowDown' ? 1 : -1); }
+    else if (e.key === 'ArrowDown' && (urlInput.value.trim() || chip)) { e.preventDefault(); scheduleSuggest(); }
+  } else if (e.key === 'Enter' && sugOpen && sugItems[sugSel]) {
+    e.preventDefault(); void chooseSuggest(sugItems[sugSel]!);
+  } else if (e.key === 'Escape') {
+    if (sugOpen) { e.preventDefault(); closeSuggest(); }
+    else { urlInput.blur(); api.call('focusPage'); }
+  } else if (e.key === 'Backspace' && chip && !urlInput.value) {
+    e.preventDefault(); clearChip(); scheduleSuggest();
+  }
+});
 $<HTMLFormElement>('#urlform').onsubmit = e => {
   e.preventDefault();
-  const v = urlInput.value.trim();
-  if (!v) return;
+  if (!urlInput.value.trim()) return;
+  const v = queryText();
+  closeSuggest(); clearChip();
   api.call('navigate', v);
   urlInput.blur();
 };
+
+// ───────────────────────────── address-bar suggestions ─────────────────────────────
+// The list is an HTML panel under the field. The page is hidden while it is open and a still capture of it
+// stands in behind the list (main process: setSuggestOpen), so nothing live draws over the list.
+interface Suggestion { kind: 'tab' | 'history' | 'trail' | 'search' | 'url'; title: string; url: string; tabId?: number; engine?: string; favicon?: string }
+interface EngineRow { id: string; name: string; url: string; keyword?: string; builtin?: boolean; managed: boolean }
+interface EnginesInfo { engines: EngineRow[]; defaultId: string; locked: boolean }
+interface Rect { x: number; y: number; width: number; height: number }
+let engines: EngineRow[] = [];
+let chip: EngineRow | null = null;   // a keyword typed followed by a space, shown as "Search Wikipedia"
+let sugItems: Suggestion[] = [];
+let sugSel = 0;
+let sugOpen = false;
+let sugSeq = 0;                       // bumps on every keystroke and close, so late answers are dropped
+let sugTimer: ReturnType<typeof setTimeout> | undefined;
+const sugEl = $('#suggest');
+const sugBg = $<HTMLImageElement>('#suggest-bg');
+const chipEl = $('#engchip');
+
+async function refreshEngines(): Promise<void> {
+  try { engines = (await api.call<EnginesInfo>('listEngines')).engines; } catch { /* keep the last list */ }
+}
+void refreshEngines();
+addEventListener('resize', () => { if (sugOpen) drawSuggest(); });
+
+const engineByKeyword = (k: string) => engines.find(e => !!e.keyword && e.keyword.replace(/^!/, '').toLowerCase() === k.toLowerCase());
+function renderChip() { chipEl.textContent = `Search ${chip!.name}`; chipEl.title = 'Backspace clears it'; chipEl.classList.remove('hidden'); }
+function clearChip() { chip = null; chipEl.textContent = ''; chipEl.classList.add('hidden'); }
+/** With a chip the text is "<keyword> <query>", which the main process routes like a typed keyword. */
+function queryText(): string { return chip ? `${chip.keyword ?? ''} ${urlInput.value}`.trim() : urlInput.value.trim(); }
+
+function scheduleSuggest() { clearTimeout(sugTimer); sugTimer = setTimeout(() => void updateSuggest(), 60); }
+async function updateSuggest() {
+  const seq = ++sugSeq;
+  const q = urlInput.value.trim() ? queryText() : '';
+  const items = q ? await api.call<Suggestion[]>('suggest', q).catch(() => [] as Suggestion[]) : [];
+  if (seq !== sugSeq) return;   // a newer keystroke or a close superseded this answer
+  sugItems = items; sugSel = 0;
+  if (!items.length) { closeSuggest(); return; }
+  if (!sugOpen) {
+    sugOpen = true;
+    void api.call<{ backdrop: string; rect: Rect } | null>('setSuggestOpen', true).then(bg => { if (bg && sugOpen) showBackdrop(bg); });
+  }
+  drawSuggest();
+}
+function showBackdrop(bg: { backdrop: string; rect: Rect }) {
+  if (!bg.backdrop) return;
+  sugBg.src = bg.backdrop;
+  Object.assign(sugBg.style, { left: `${bg.rect.x}px`, top: `${bg.rect.y}px`, width: `${bg.rect.width}px`, height: `${bg.rect.height}px` });
+  sugBg.classList.remove('hidden');
+}
+function drawSuggest() {
+  if (!sugOpen || !sugItems.length) { sugEl.classList.add('hidden'); return; }
+  const r = $('#urlform').getBoundingClientRect();
+  Object.assign(sugEl.style, { left: `${r.left}px`, width: `${r.width}px` });
+  sugEl.replaceChildren(...sugItems.map((it, i) => suggestRow(it, i)));
+  sugEl.classList.remove('hidden');
+}
+function suggestRow(it: Suggestion, i: number): HTMLElement {
+  const row = document.createElement('div');
+  row.className = `pr${i === sugSel ? ' sel' : ''}`;
+  row.setAttribute('role', 'option');
+  row.append(suggestIcon(it));
+  const t = document.createElement('span'); t.className = 't'; t.textContent = it.title; row.append(t);
+  const u = document.createElement('span'); u.className = 'u'; u.textContent = suggestUrl(it); row.append(u);
+  if (it.kind === 'tab') { const h = document.createElement('span'); h.className = 'sg-hint'; h.textContent = 'Switch to tab'; row.append(h); }
+  row.onmousedown = e => e.preventDefault();   // keeps focus in the field so the click lands before blur closes the list
+  row.onmouseenter = () => { sugSel = i; markSel(); };
+  row.onclick = () => void chooseSuggest(it);
+  return row;
+}
+function suggestIcon(it: Suggestion): HTMLElement {
+  const wrap = document.createElement('span'); wrap.className = 'sg-ic';
+  if (it.favicon && (it.kind === 'tab' || it.kind === 'history' || it.kind === 'trail')) {
+    const img = document.createElement('img'); img.src = it.favicon; img.alt = '';
+    img.onerror = () => { wrap.innerHTML = icon('globe'); };
+    wrap.append(img);
+  } else wrap.innerHTML = icon(it.kind === 'search' ? 'search' : it.kind === 'url' ? 'arrow-up-right' : 'globe');
+  return wrap;
+}
+function suggestUrl(it: Suggestion): string {
+  try {
+    const x = new URL(it.url);
+    return x.host.replace(/^www\./, '') + (x.pathname === '/' ? '' : x.pathname) + (it.kind === 'search' ? x.search : '');
+  } catch { return it.url; }
+}
+function markSel() { sugEl.querySelectorAll('.pr').forEach((x, j) => x.classList.toggle('sel', j === sugSel)); }
+function moveSuggest(d: number) {
+  if (!sugItems.length) return;
+  sugSel = (sugSel + d + sugItems.length) % sugItems.length;
+  markSel();
+  sugEl.querySelectorAll('.pr')[sugSel]?.scrollIntoView({ block: 'nearest' });
+}
+function closeSuggest() {
+  clearTimeout(sugTimer);
+  sugSeq++;
+  sugItems = [];
+  sugEl.classList.add('hidden');
+  sugBg.classList.add('hidden');
+  if (sugOpen) { sugOpen = false; void api.call('setSuggestOpen', false); }
+}
+async function chooseSuggest(it: Suggestion) {
+  closeSuggest(); clearChip();
+  urlInput.blur();
+  if (it.kind === 'tab' && it.tabId !== undefined) void api.call('activateTab', it.tabId);
+  else void api.call('navigate', it.url);
+}
 
 document.addEventListener('keydown', e => {
   // The Save-trail dialog sits on top of the graph: Escape closes only it.
@@ -443,6 +579,7 @@ function closeFind() { find = { open: false, text: '', active: 0, matches: 0 }; 
 
 // ───────────────────────────── overlays ─────────────────────────────
 function showOverlay(name: NonNullable<typeof overlay>) {
+  closeSuggest();
   for (const id of ['palette', 'graph', 'security', 'dialog']) $(`#${id}`).classList.toggle('hidden', id !== name);
   if (overlay !== name) api.call('setOverlay', true);
   overlay = name;
@@ -477,6 +614,7 @@ const COMMANDS: [string, string, () => void][] = [
   ['Import spaces', '', () => api.call('importSpaces')],
   ['Export security report', '', () => api.call('exportReport')],
   ['Manage extensions', '', () => openSecurity('extensions')],
+  ['Manage search engines', '', () => openSecurity('protection')],
   ['Chrome Web Store', '', () => api.call('openWebStore')],
   ['Find in page', 'find', () => openFind()],
   ['Check for updates', '', () => api.call('checkForUpdates')],
@@ -660,6 +798,7 @@ interface Report {
 }
 function openSecurity(tab: Sec) {
   stopRecording?.();
+  void refreshEngines();
   secTab = tab;
   shortcutNote = null;
   document.querySelectorAll<HTMLButtonElement>('#sec-tabs button').forEach(b => b.classList.toggle('on', b.dataset.sec === tab));
@@ -696,6 +835,7 @@ async function renderSecurity() {
     body.querySelector('#site-shield')?.addEventListener('click', async () => { await api.call('toggleSiteShield', r.host); setTimeout(renderSecurity, 300); });
     body.querySelectorAll<HTMLButtonElement>('[data-revoke]').forEach(b => b.onclick = async () => { await api.call('revokePermission', new URL(r.url).origin, b.dataset.revoke); void renderSecurity(); });
   } else if (secTab === 'protection') {
+    const eng = await api.call<EnginesInfo>('listEngines');
     const tg = (key: string, label: string, desc: string) => {
       const locked = S.locked.includes(key);
       return `<div class="kv"><span><b style="color:var(--fg)">${label}</b><br><span class="muted">${desc}</span>${locked ? '<br><span class="managed">Managed by policy</span>' : ''}</span>
@@ -707,8 +847,8 @@ async function renderSecurity() {
         ${tg('httpsOnly', 'HTTPS-only mode', 'Upgrade every connection to HTTPS; warn before falling back.')}
         ${tg('phishingProtection', 'Phishing & lookalike protection', 'On-device detection of typo-squats, homoglyphs and brand impersonation.')}
       </div>
+      ${searchSectionHtml(eng)}
       <div class="sec"><h3>This session</h3><div class="big">${r.totalBlocked.toLocaleString()}</div><p>trackers and ads blocked</p>
-        <div class="kv"><span>Search engine</span><select id="engine" ${S.locked.includes('searchEngine') ? 'disabled' : ''}>${['duckduckgo', 'brave', 'startpage', 'google', 'bing'].map(e => `<option ${S.settings.searchEngine === e ? 'selected' : ''}>${e}</option>`).join('')}</select></div>
         <div class="kv"><span>HTTP exceptions</span><span>${S.settings.httpsExceptions.length}</span></div>
         <div class="kv"><span>Sites with shield off</span><span>${S.settings.siteAllowlist.length}</span></div>
       </div>
@@ -729,7 +869,7 @@ async function renderSecurity() {
       const k = b.dataset.set!; if (S.locked.includes(k)) return;
       api.call('setSetting', k, !(S.settings as unknown as Record<string, boolean>)[k]);
     });
-    body.querySelector<HTMLSelectElement>('#engine')!.onchange = e => api.call('setSetting', 'searchEngine', (e.target as HTMLSelectElement).value);
+    bindSearchSection(body, eng);
     body.querySelector<HTMLInputElement>('#upd-auto')!.onchange = e => api.call('setAutoUpdate', (e.target as HTMLInputElement).checked);
     body.querySelector<HTMLButtonElement>('#upd-check')!.onclick = () => void api.call('checkForUpdates');
     body.querySelector<HTMLButtonElement>('#upd-restart')?.addEventListener('click', () => void api.call('restartToUpdate'));
@@ -875,6 +1015,104 @@ function renderBreach(body: HTMLElement) {
   body.querySelector<HTMLButtonElement>('#pw-go')!.onclick = go;
   pw.onkeydown = e => { if (e.key === 'Enter') void go(); };
   pw.focus();
+}
+
+// ───────────────────────────── search engines (Security Center) ─────────────────────────────
+interface EngForm { id?: string; name: string; url: string; keyword: string; err?: { field: 'name' | 'url' | 'keyword'; msg: string } }
+let engForm: EngForm | null = null;          // the add or edit form, kept across re-renders
+let engNote: { err?: boolean; text: string } | null = null;
+let engFocus: string | null = null;          // last focused form field, so a re-render does not drop the caret
+
+/** Which field a validation message is about (see validateEngine in src/shared/search.ts). */
+function engineFieldOf(msg: string): 'name' | 'url' | 'keyword' { return /keyword/i.test(msg) ? 'keyword' : /name/i.test(msg) ? 'name' : 'url'; }
+
+function searchSectionHtml(info: EnginesInfo): string {
+  const { engines: rows, defaultId, locked } = info;
+  const rowHtml = (e: EngineRow) => {
+    if (engForm?.id === e.id) return engineFormHtml();
+    const custom = !e.builtin && !e.managed;
+    return `<div class="eng">
+      <div class="eng-info">
+        <div class="eng-name"><span>${esc(e.name)}</span>${e.keyword ? `<code class="kw">${esc(e.keyword)}</code>` : ''}</div>
+        <div class="eng-url" title="${esc(e.url)}">${esc(e.url)}</div>
+      </div>
+      <div class="eng-act">
+        ${e.id === defaultId ? '<span class="pill allow">Default</span>' : `<button class="btn" data-eng-default="${esc(e.id)}" ${locked ? 'disabled' : ''}>Make default</button>`}
+        ${e.managed ? '<span class="managed">Managed</span>' : ''}
+        ${custom ? `<button class="icon" data-eng-edit="${esc(e.id)}" title="Edit">${icon('pencil')}</button><button class="icon" data-eng-remove="${esc(e.id)}" title="Remove">${icon('trash-2')}</button>` : ''}
+      </div>
+    </div>`;
+  };
+  const addBtn = engForm && !engForm.id ? engineFormHtml() : `<div class="actions"><button class="btn" id="eng-add">${icon('plus')}Add search engine</button></div>`;
+  return `<div class="sec" id="search-sec">
+    <h3>Search</h3>
+    <p>Used when you type something that isn't a web address. Use %s where the search terms go. Example: https://search.example.com/?q=%s</p>
+    <div class="kv"><span>Default engine</span><select id="engine" ${locked ? 'disabled' : ''}>${rows.map(e => `<option value="${esc(e.id)}" ${e.id === defaultId ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select></div>
+    ${locked ? '<div class="managed">The default engine is managed by your organization</div>' : ''}
+    <div class="eng-list">${rows.map(rowHtml).join('')}</div>
+    ${engNote ? `<div class="${engNote.err ? 'err' : 'muted'} eng-note">${esc(engNote.text)}</div>` : ''}
+    ${addBtn}
+    <p class="muted eng-foot">Want your own private search engine? Self-host SearXNG and add its URL here.</p>
+  </div>`;
+}
+
+function engineFormHtml(): string {
+  const f = engForm!;
+  const err = (field: string) => f.err && f.err.field === field ? `<em class="ferr">${esc(f.err.msg)}</em>` : '';
+  return `<form class="eng-form" id="eng-form" novalidate>
+    <label class="field"><span>Name</span><input id="ef-name" type="text" maxlength="40" value="${esc(f.name)}" autocomplete="off" spellcheck="false">${err('name')}</label>
+    <label class="field"><span>Address <span class="muted">use %s where the search terms go</span></span><input id="ef-url" type="text" placeholder="https://search.example.com/?q=%s" value="${esc(f.url)}" autocomplete="off" spellcheck="false">${err('url')}</label>
+    <label class="field"><span>Keyword <span class="muted">optional: type it, then a space, in the address bar</span></span><input id="ef-kw" type="text" maxlength="12" value="${esc(f.keyword)}" autocomplete="off" spellcheck="false">${err('keyword')}</label>
+    <div class="actions"><button type="button" class="btn" id="ef-cancel">Cancel</button><button type="submit" class="btn primary" id="ef-save">Save</button></div>
+  </form>`;
+}
+
+function bindSearchSection(body: HTMLElement, info: EnginesInfo) {
+  const sec = body.querySelector<HTMLElement>('#search-sec');
+  if (!sec) return;
+  const setDefault = async (id: string) => {
+    const err = await api.call<string | null>('setDefaultEngine', id);
+    engNote = err ? { err: true, text: err } : null;
+    await refreshEngines(); void renderSecurity();
+  };
+  sec.querySelector<HTMLSelectElement>('#engine')!.onchange = e => void setDefault((e.target as HTMLSelectElement).value);
+  sec.querySelectorAll<HTMLButtonElement>('[data-eng-default]').forEach(b => b.onclick = () => void setDefault(b.dataset.engDefault!));
+  sec.querySelectorAll<HTMLButtonElement>('[data-eng-edit]').forEach(b => b.onclick = () => {
+    const e = info.engines.find(x => x.id === b.dataset.engEdit);
+    if (!e) return;
+    engForm = { id: e.id, name: e.name, url: e.url, keyword: e.keyword ?? '' }; engNote = null; engFocus = '#ef-name'; void renderSecurity();
+  });
+  sec.querySelectorAll<HTMLButtonElement>('[data-eng-remove]').forEach(b => b.onclick = async () => {
+    const e = info.engines.find(x => x.id === b.dataset.engRemove);
+    if (!e || !confirm(`Remove “${e.name}”?`)) return;
+    await api.call('removeEngine', e.id);
+    engForm = null; engNote = null; await refreshEngines(); void renderSecurity();
+  });
+  sec.querySelector<HTMLButtonElement>('#eng-add')?.addEventListener('click', () => {
+    engForm = { name: '', url: '', keyword: '' }; engNote = null; engFocus = '#ef-name'; void renderSecurity();
+  });
+
+  const form = sec.querySelector<HTMLFormElement>('#eng-form');
+  if (!form || !engForm) return;
+  const f = engForm;
+  const bindField = (sel: string, key: 'name' | 'url' | 'keyword') => {
+    const el = form.querySelector<HTMLInputElement>(sel)!;
+    el.oninput = () => { f[key] = el.value; };
+    el.onfocus = () => { engFocus = sel; };
+  };
+  bindField('#ef-name', 'name'); bindField('#ef-url', 'url'); bindField('#ef-kw', 'keyword');
+  form.querySelector<HTMLButtonElement>('#ef-cancel')!.onclick = () => { engForm = null; engFocus = null; void renderSecurity(); };
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const body = { name: f.name, url: f.url, keyword: f.keyword };
+    const err = f.id ? await api.call<string | null>('updateEngine', f.id, body) : await api.call<string | null>('addEngine', body);
+    if (err) { f.err = { field: engineFieldOf(err), msg: err }; void renderSecurity(); return; }
+    engForm = null; engNote = null; engFocus = null; await refreshEngines(); void renderSecurity();
+  };
+  if (engFocus) {
+    const el = form.querySelector<HTMLInputElement>(engFocus);
+    if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+  }
 }
 
 // ───────────────────────────── space dialog ─────────────────────────────

@@ -13,9 +13,13 @@ export interface UpdateStatus {
   reason?: string;
 }
 
-/** In-place updates work on Windows (NSIS) and on Linux only when running from an AppImage. */
-export function updateMode(platform: string, env: { APPIMAGE?: string }): UpdateMode {
-  if (platform === 'win32') return 'install';
+/**
+ * In-place updates work only for the Windows installer (NSIS) and the Linux AppImage. Everything else
+ * (macOS without a paid signing certificate, the Windows zip used by Scoop, .deb, AUR, Homebrew) notifies
+ * instead, so a package manager or the user stays in charge of the files.
+ */
+export function updateMode(platform: string, env: { APPIMAGE?: string }, opts: { nsis?: boolean } = {}): UpdateMode {
+  if (platform === 'win32') return opts.nsis ? 'install' : 'notify';
   if (platform === 'linux' && env.APPIMAGE) return 'install';
   return 'notify';
 }

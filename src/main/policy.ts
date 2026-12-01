@@ -13,6 +13,8 @@ export interface Policy {
   blockTrackers?: boolean;
   phishingProtection?: boolean;
   searchEngine?: string;
+  /** Engines the organization adds. They appear as managed and cannot be edited or removed by the user. */
+  searchEngines?: { name: string; url: string; keyword?: string }[];
   homepage?: string;
   blockedDomains?: string[];
   disableDevTools?: boolean;

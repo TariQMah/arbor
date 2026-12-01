@@ -71,17 +71,30 @@ Vertical tabs with pinned favicons, drag to reorder, **spaces** with emoji and c
 
 ## Install
 
-Download from **[Releases](https://github.com/adityaaravind/arbor/releases)**.
+Arbor is free and open source. Every build comes from public GitHub Actions on each tag, with checksums in `SHA256SUMS-*.txt` on the [release](https://github.com/adityaaravind/arbor/releases).
+
+**macOS** (Apple Silicon and Intel) with [Homebrew](https://brew.sh):
+```bash
+brew tap adityaaravind/arbor https://github.com/adityaaravind/arbor
+brew install --cask arbor
+```
+Or download the `.dmg` for your chip (`arm64` for Apple Silicon, `x64` for Intel). Arbor is ad-hoc signed, not notarized, because notarization requires a paid Apple account. The first time, right-click Arbor in Applications and choose *Open*. The Homebrew cask skips this step.
+
+**Windows** with [Scoop](https://scoop.sh):
+```powershell
+scoop bucket add arbor https://github.com/adityaaravind/arbor
+scoop install arbor/arbor
+```
+Or run `Arbor-Setup-<version>-x64.exe`. The installer is unsigned, so SmartScreen may warn you: choose *More info → Run anyway*. The installer version updates itself; the Scoop version updates with `scoop update arbor`.
 
 **Linux**
-```bash
-chmod +x Arbor-<version>-x86_64.AppImage && ./Arbor-<version>-x86_64.AppImage
-# Arch / no libfuse2?  APPIMAGE_EXTRACT_AND_RUN=1 ./Arbor-<version>-x86_64.AppImage
-```
-**Windows:** run `Arbor-Setup-<version>-x64.exe`. The installer is unsigned, so SmartScreen may warn you: choose *More info → Run anyway*.
-**macOS:** open the `.dmg` for your chip (`arm64` for Apple Silicon, `x64` for Intel) and drag Arbor to Applications. The build isn't notarized yet, so on first launch right-click Arbor and choose *Open*.
-
-Verify downloads with the `SHA256SUMS-*.txt` file on each release. Windows and macOS builds come from GitHub Actions on every tag, starting with v0.3.
+- **Debian / Ubuntu:** `sudo apt install ./arbor_<version>_amd64.deb`
+- **Arch:** build the AUR recipe in [`packaging/aur`](packaging/aur/PKGBUILD) with `makepkg -si`
+- **Any distro:** AppImage, which updates itself:
+  ```bash
+  chmod +x Arbor-<version>-x86_64.AppImage && ./Arbor-<version>-x86_64.AppImage
+  # no libfuse2?  APPIMAGE_EXTRACT_AND_RUN=1 ./Arbor-<version>-x86_64.AppImage
+  ```
 
 ## Keyboard
 
@@ -157,7 +170,7 @@ scripts/composite.sh /tmp/arbor-shots        # stitch captured layers into full-
 - **v0.3:** ~~saved trails~~, ~~Windows and macOS builds~~
 - **v0.4:** ~~Chrome extensions (Web Store installs) with an extension-permission audit~~
 - **v0.5:** ~~extension toolbar popups~~, ~~automatic updates~~, ~~open-source contributor setup~~, ~~redesign (top address bar, native window controls, bundled Geist font, Lucide icons)~~
-- **v0.6:** code signing ([guide](docs/SIGNING.md)), fuller `chrome.tabs` support, light theme
+- **v0.6:** custom search engines and keyword shortcuts, local address-bar suggestions, free installs via Homebrew / Scoop / .deb / AUR, light theme
 - **Later:** end-to-end encrypted sync, shareable trails
 
 ## Contributing

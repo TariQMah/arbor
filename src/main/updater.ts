@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { app, shell } from 'electron';
 import { autoUpdater, type ProgressInfo, type UpdateInfo } from 'electron-updater';
 import { updateMode, type UpdateState, type UpdateStatus } from '../shared/update';
@@ -22,7 +24,10 @@ export interface UpdaterOptions {
  * the app is unpackaged, under ARBOR_SELFTEST, or when policy disables updates.
  */
 export class Updater {
-  readonly mode = updateMode(process.platform, process.env);
+  // The NSIS installer leaves an uninstaller next to Arbor.exe; the portable zip (Scoop) doesn't.
+  readonly mode = updateMode(process.platform, process.env, {
+    nsis: process.platform === 'win32' && fs.existsSync(path.join(path.dirname(process.execPath), 'Uninstall Arbor.exe')),
+  });
   private current: UpdateStatus;
   private timers: { first?: NodeJS.Timeout; every?: NodeJS.Timeout } = {};
   private installing = false;

@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { updateMode, statusText, type UpdateStatus } from '../src/shared/update';
 
-test('win32 updates in place', () => assert.equal(updateMode('win32', {}), 'install'));
+test('win32 installer (NSIS) updates in place', () => assert.equal(updateMode('win32', {}, { nsis: true }), 'install'));
+test('win32 portable zip (Scoop) only notifies', () => assert.equal(updateMode('win32', {}), 'notify'));
 test('linux AppImage updates in place', () => assert.equal(updateMode('linux', { APPIMAGE: '/home/u/Arbor.AppImage' }), 'install'));
 test('linux without APPIMAGE only notifies', () => assert.equal(updateMode('linux', {}), 'notify'));
 test('darwin only notifies (unsigned builds)', () => assert.equal(updateMode('darwin', {}), 'notify'));

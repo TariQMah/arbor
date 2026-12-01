@@ -70,7 +70,7 @@ jobs:
           out="release/SHA256SUMS-${{ runner.os }}.txt"
           : > "$out"
           shopt -s nullglob
-          for f in release/*.AppImage release/*.exe release/*.dmg; do
+          for f in release/*.AppImage release/*.deb release/*.exe release/*.zip release/*.dmg; do
             if command -v sha256sum >/dev/null 2>&1; then
               sha256sum "$f" >> "$out"
             else
@@ -85,6 +85,8 @@ jobs:
         with:
           files: |
             release/*.AppImage
+            release/*.deb
+            release/*.zip
             release/*.exe
             release/*.dmg
             release/SHA256SUMS-*.txt
