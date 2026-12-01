@@ -14,7 +14,7 @@
     "dist:linux": "npm run build && electron-builder --linux AppImage --publish never",
     "dist:win": "npm run build && electron-builder --win nsis --publish never",
     "dist:mac": "npm run build && electron-builder --mac dmg --publish never",
-    "test": "esbuild test/*.test.ts --bundle --platform=node --outdir=.test --log-level=warning && node --test .test/"
+    "test": "esbuild test/*.test.ts --bundle --platform=node --outdir=.test --log-level=warning && node --test .test/*.js"
   },
   "build": {
     "appId": "dev.arbor.browser",
