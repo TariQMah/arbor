@@ -13,11 +13,15 @@ interface TabInfo {
 }
 interface State {
   spaces: Space[]; activeSpaceId: string; activeTabId?: number; tabs: TabInfo[];
-  settings: { httpsOnly: boolean; blockTrackers: boolean; phishingProtection: boolean; searchEngine: string; compact: boolean; siteAllowlist: string[]; httpsExceptions: string[]; autoUpdate: boolean };
+  settings: { httpsOnly: boolean; blockTrackers: boolean; phishingProtection: boolean; searchEngine: string; compact: boolean; siteAllowlist: string[]; httpsExceptions: string[]; autoUpdate: boolean; theme: Theme };
+  /** The effective theme: the setting, or the OS when the setting is 'system'. */
+  dark: boolean;
   split?: { a: number; b: number; ratio: number }; glanceOpen: boolean;
   locked: string[]; organization?: string; extensionInstallBlocked?: boolean; shield: { ready: boolean; total: number }; maximized: boolean; platform: string;
   version: string; updatePolicyLocked: boolean;
 }
+type Theme = 'system' | 'light' | 'dark';
+const THEME_LABEL: Record<Theme, string> = { system: 'System', light: 'Light', dark: 'Dark' };
 interface PermissionPrompt { id: number; origin: string; permission: string; detail: string }
 declare global {
   interface Window { arbor: { call<T = unknown>(method: string, ...args: unknown[]): Promise<T>; on(event: string, cb: (...a: any[]) => void): void } }
@@ -277,7 +281,10 @@ void renderActions();
 
 function peek() { document.body.classList.add('peek'); api.call('setPeek', true); }
 
+let paintedDark: boolean | undefined;
 function render() {
+  document.documentElement.dataset.theme = S.dark ? 'dark' : 'light';
+  if (S.dark !== paintedDark) { paintedDark = S.dark; graph?.refreshPalette(); }
   const space = S.spaces.find(s => s.id === S.activeSpaceId);
   document.documentElement.style.setProperty('--space', space?.color ?? '#6fbf73');
   document.body.classList.toggle('compact', S.settings.compact);
@@ -608,6 +615,7 @@ const COMMANDS: [string, string, () => void][] = [
   ['Check a password for breaches', '', () => openSecurity('breach')],
   ['Review site permissions', '', () => openSecurity('permissions')],
   ['Toggle compact mode', 'compact', () => api.call('toggleCompact')],
+  ['Toggle light/dark theme', '', () => api.call('setSetting', 'theme', S.dark ? 'light' : 'dark')],
   ['Split view with next tab / exit split', 'split', () => { if (S.split) api.call('unsplit'); else { const ts = S.tabs.filter(x => x.spaceId === S.activeSpaceId); const i = ts.findIndex(x => x.id === S.activeTabId); const o = ts[i + 1] ?? ts[i - 1]; if (o) api.call('splitWith', o.id); } }],
   ['New space', '', () => spaceDialog()],
   ['Export spaces', '', () => api.call('exportSpaces')],
@@ -887,12 +895,24 @@ async function renderSecurity() {
       </div>`;
     body.querySelectorAll<HTMLButtonElement>('[data-o]').forEach(b => b.onclick = async () => { await api.call('revokePermission', b.dataset.o, b.dataset.p); void renderSecurity(); });
   } else if (secTab === 'data') {
+    const themeSeg = (['system', 'light', 'dark'] as Theme[]).map(t => {
+      const on = S.settings.theme === t;
+      return `<button data-theme-set="${t}" class="${on ? 'on' : ''}" aria-pressed="${on}">${THEME_LABEL[t]}</button>`;
+    }).join('');
     body.innerHTML = `<div class="sec-grid">
+      <div class="sec"><h3>Appearance</h3><p>Arbor and the pages it shows its own content on follow this setting. System uses your OS theme.</p>
+        <div class="kv"><span>Theme</span><div class="seg" id="theme-seg" role="group" aria-label="Theme">${themeSeg}</div></div>
+      </div>
       <div class="sec"><h3>Spaces are isolated</h3><p>Each space has its own cookies, logins and storage, so your Work accounts never see your Personal browsing.</p>
         ${S.spaces.map(s => `<div class="kv"><span style="display:flex;align-items:center;gap:8px;color:var(--fg)"><span style="color:${s.color};display:grid">${icon(s.icon)}</span>${esc(s.name)}</span><span class="muted">${S.tabs.filter(t => t.spaceId === s.id).length} tabs</span></div>`).join('')}
         <div class="actions"><button class="btn" id="exp">Export spaces</button><button class="btn" id="imp">Import spaces</button></div></div>
       <div class="sec"><h3>Trail graph data</h3><p>Your trail is stored only on this device.</p>
         <div class="actions"><button class="btn danger" id="clear-trail">Clear trail history</button></div></div></div>`;
+    body.querySelectorAll<HTMLButtonElement>('[data-theme-set]').forEach(b => b.onclick = () => {
+      const t = b.dataset.themeSet as Theme;
+      body.querySelectorAll<HTMLButtonElement>('[data-theme-set]').forEach(x => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-pressed', String(on)); });
+      void api.call('setSetting', 'theme', t);
+    });
     body.querySelector<HTMLButtonElement>('#exp')!.onclick = () => api.call('exportSpaces');
     body.querySelector<HTMLButtonElement>('#imp')!.onclick = () => api.call('importSpaces');
     body.querySelector<HTMLButtonElement>('#clear-trail')!.onclick = () => { if (confirm('Clear your entire trail graph?')) api.call('clearTrail'); };

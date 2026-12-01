@@ -6,11 +6,15 @@
   <link rel="stylesheet" href="fonts/fonts.css">
   <style>
     :root { --bg: #111214; --surface-2: #1f2024; --line: rgba(255,255,255,.07); --line-strong: rgba(255,255,255,.12);
-      --fg: #ededef; --fg2: #a0a0a8; --fg3: #6c6c75; --accent: #5fbf8f; }
+      --fg: #ededef; --fg2: #a0a0a8; --fg3: #6c6c75; --accent: #5fbf8f; color-scheme: dark; }
+    @media (prefers-color-scheme: light) {
+      :root { --bg: #f6f6f7; --surface-2: #efeff1; --line: rgba(0,0,0,.08); --line-strong: rgba(0,0,0,.14);
+        --fg: #18181b; --fg2: #52525b; --fg3: #6b6b74; --accent: #2f9e6a; color-scheme: light; }
+    }
     html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 13px/1.45 'Geist', system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
     main { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; padding: 0 16px; box-sizing: border-box; }
     .col { width: 100%; max-width: 560px; margin-top: 38vh; display: flex; flex-direction: column; align-items: center; gap: 24px; }
-    .mark { width: 36px; height: 40px; color: #5fbf8f; fill: #5fbf8f; opacity: .9; margin-bottom: 4px; }
+    .mark { width: 36px; height: 40px; color: var(--accent); fill: var(--accent); opacity: .9; margin-bottom: 4px; }
     form { width: 100%; margin: 0; }
     input[name=q] {
       width: 100%; height: 48px; padding: 0 16px; border-radius: 12px; box-sizing: border-box;

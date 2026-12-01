@@ -5,13 +5,17 @@
   <title>Blocked by policy</title>
   <link rel="stylesheet" href="fonts/fonts.css">
   <style>
-    html, body { margin: 0; height: 100%; background: #111214; color: #ededef; font: 15px/1.55 'Geist', system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+    :root { --bg: #111214; --surface-2: #1f2024; --line-strong: rgba(255,255,255,.12); --fg: #ededef; --fg2: #a0a0a8; color-scheme: dark; }
+    @media (prefers-color-scheme: light) {
+      :root { --bg: #f6f6f7; --surface-2: #efeff1; --line-strong: rgba(0,0,0,.14); --fg: #18181b; --fg2: #52525b; color-scheme: light; }
+    }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 15px/1.55 'Geist', system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
     body { display: grid; place-items: center; }
     main { max-width: 520px; padding: 40px; text-align: left; }
     h1 { font-size: 20px; font-weight: 600; margin: 0 0 12px; }
-    p { margin: 0 0 12px; color: #a0a0a8; }
-    p:first-of-type { color: #ededef; }
-    code { font: 500 13px 'Geist Mono', ui-monospace, monospace; background: #1f2024; border: 1px solid rgba(255,255,255,.12); padding: 2px 8px; border-radius: 6px; }
+    p { margin: 0 0 12px; color: var(--fg2); }
+    p:first-of-type { color: var(--fg); }
+    code { font: 500 13px 'Geist Mono', ui-monospace, monospace; background: var(--surface-2); border: 1px solid var(--line-strong); padding: 2px 8px; border-radius: 6px; }
   </style>
 </head>
 <body><main>

@@ -59,6 +59,11 @@ One panel for everyday users and for IT.
 
 <p align="center"><img src="docs/screenshots/glance.png" width="49%" alt="Glance preview"> <img src="docs/screenshots/split-view.png" width="49%" alt="Split view"></p>
 
+### Search your way
+Use any search engine: built-ins include DuckDuckGo (the default), Brave, Startpage, Kagi and Ecosia, or add your own by URL. Keyword shortcuts search one engine on the spot: `w mycelium` (Wikipedia), `gh arbor` (GitHub), `yt …` (YouTube). As you type, the address bar suggests your **open tabs, history and saved trails**, ranked entirely on your device. You can even [run your own search engine](docs/SEARCH.md#run-your-own-search-engine-searxng) with SearXNG.
+
+<p align="center"><img src="docs/screenshots/suggestions.png" width="70%" alt="Address bar suggestions"></p>
+
 ### Chrome extensions, audited
 Extension icons sit in the sidebar, and clicking one opens its popup. Install extensions straight from the **Chrome Web Store**, something Firefox-based browsers like Zen can't do. Before anything installs, Arbor shows in plain language what the extension will be able to do. **Security Center → Extensions** rates every installed extension as high, medium or low risk: *"Read and change all your data on every website"* or *"Read your browsing history"*, not raw permission names. Admins can set `extensionAllowlist`, `extensionBlocklist` or `extensionInstallBlocked` in `policies.json`.
 
@@ -67,6 +72,10 @@ Extension icons sit in the sidebar, and clicking one opens its popup. Install ex
 > **Beta limits:** Electron implements only part of Chrome's extension API. Content-script extensions (Dark Reader, site customizers) work well. Popups open, but extensions that rely on missing APIs such as `chrome.tabs` may not fully work. This affects some password managers, and Dark Reader's own popup ([#4](https://github.com/adityaaravind/arbor/issues/4)). Electron also lacks `declarativeNetRequest`, so MV3 ad blockers won't run, but Arbor's built-in shield covers that. See [ADR-002](docs/ADR-002-extensions.md).
 
 ### Zen-class UX
+Light and dark themes follow your system, or pick one in Security Center → Data.
+
+<p align="center"><img src="docs/screenshots/light-theme.png" width="70%" alt="Light theme"></p>
+
 Vertical tabs with pinned favicons, drag to reorder, **spaces** with emoji and color (the whole UI tints to match), **compact mode** (`Ctrl+\`, hover the left edge to peek), a **command palette** (`Ctrl+K`) over tabs, trail history and commands, **tab sleep** (idle tabs unload after 30 minutes; restored sessions load lazily), find in page, audio indicators and mute, and space export/import.
 
 ## Install

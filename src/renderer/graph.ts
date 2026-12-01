@@ -13,6 +13,13 @@ interface N {
 }
 interface E { a: N; b: N; hub?: boolean; kind?: string }
 
+/** Canvas colours, read from the UI's CSS tokens so the graph follows the theme. */
+interface Palette { bg: string; edge: string; edgeHub: string; edgeLit: string; halo: string; ring: string; hub: string; label: string; hubLabel: string }
+const TOKEN_OF: Record<keyof Palette, string> = {
+  bg: '--bg', edge: '--graph-edge', edgeHub: '--graph-edge-hub', edgeLit: '--graph-edge-lit', halo: '--graph-halo',
+  ring: '--graph-ring', hub: '--graph-hub', label: '--fg2', hubLabel: '--fg3',
+};
+
 export interface GraphOptions {
   colorFor: (spaceId: string) => string;
   onOpen: (url: string) => void;
@@ -30,9 +37,11 @@ export class TrailGraph {
   private alpha = 1; private raf = 0; private query = '';
   private dpr = window.devicePixelRatio || 1;
   private tip: HTMLDivElement;
+  private pal!: Palette;
 
   constructor(private canvas: HTMLCanvasElement, private opts: GraphOptions) {
     this.ctx = canvas.getContext('2d')!;
+    this.refreshPalette();
     this.tip = document.createElement('div');
     this.tip.className = 'graph-tip';
     canvas.parentElement!.appendChild(this.tip);
@@ -76,7 +85,7 @@ export class TrailGraph {
       for (const [host, members] of hosts) {
         if (members.length < 2) continue;
         const id = `hub:${host}`;
-        const hub: N = { id, label: host.replace(/^www\./, ''), host, color: '#8a8f98', r: 6 + Math.min(10, members.length), vx: 0, vy: 0,
+        const hub: N = { id, label: host.replace(/^www\./, ''), host, color: '', r: 6 + Math.min(10, members.length), vx: 0, vy: 0,
           ...place(id), hub: true, visits: 0, last: 0 };
         this.byId.set(id, hub); this.nodes.push(hub);
         for (const m of members) this.edges.push({ a: hub, b: m, hub: true });
@@ -84,6 +93,15 @@ export class TrailGraph {
     }
     this.alpha = 1;
     this.start();
+  }
+
+  /** Re-reads the theme tokens. Called when the theme changes; the next draw uses the new colours. */
+  refreshPalette(): void {
+    const cs = getComputedStyle(document.documentElement);
+    const pal = {} as Palette;
+    for (const k of Object.keys(TOKEN_OF) as (keyof Palette)[]) pal[k] = cs.getPropertyValue(TOKEN_OF[k]).trim();
+    this.pal = pal;
+    this.draw();
   }
 
   setQuery(q: string): void { this.query = q.toLowerCase(); this.draw(); }
@@ -165,11 +183,12 @@ export class TrailGraph {
     c.setTransform(this.scale * this.dpr, 0, 0, this.scale * this.dpr, this.ox * this.dpr, this.oy * this.dpr);
     const q = this.query;
     const match = (n: N) => !q || n.label.toLowerCase().includes(q) || (n.url ?? '').toLowerCase().includes(q);
+    const P = this.pal;
     const near = this.hover ? new Set(this.edges.filter(e => e.a === this.hover || e.b === this.hover).flatMap(e => [e.a, e.b])) : null;
 
     for (const e of this.edges) {
       const lit = near && (e.a === this.hover || e.b === this.hover);
-      c.strokeStyle = lit ? 'rgba(255,255,255,0.7)' : e.hub ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.16)';
+      c.strokeStyle = lit ? P.edgeLit : e.hub ? P.edgeHub : P.edge;
       c.lineWidth = (lit ? 1.6 : 1) / this.scale;
       c.setLineDash(e.kind === 'open' ? [4 / this.scale, 3 / this.scale] : []);
       c.beginPath(); c.moveTo(e.a.x, e.a.y); c.lineTo(e.b.x, e.b.y); c.stroke();
@@ -178,10 +197,10 @@ export class TrailGraph {
     for (const n of this.nodes) {
       const dim = (near && !near.has(n)) || !match(n);
       c.globalAlpha = dim ? 0.18 : 1;
-      if (n.current) { c.fillStyle = 'rgba(255,255,255,0.12)'; c.beginPath(); c.arc(n.x, n.y, n.r + 8, 0, Math.PI * 2); c.fill(); }
-      c.fillStyle = n.color;
+      if (n.current) { c.fillStyle = P.halo; c.beginPath(); c.arc(n.x, n.y, n.r + 8, 0, Math.PI * 2); c.fill(); }
+      c.fillStyle = n.hub ? P.hub : n.color;
       c.beginPath(); c.arc(n.x, n.y, n.r, 0, Math.PI * 2); c.fill();
-      if (n.open) { c.strokeStyle = '#fff'; c.lineWidth = 1.5 / this.scale; c.stroke(); }
+      if (n.open) { c.strokeStyle = P.ring; c.lineWidth = 1.5 / this.scale; c.stroke(); }
       if (n.favicon?.complete && n.favicon.naturalWidth && n.r * this.scale > 7) {
         const s = n.r * 1.1;
         try { c.drawImage(n.favicon, n.x - s / 2, n.y - s / 2, s, s); } catch { /* broken image */ }
@@ -189,7 +208,7 @@ export class TrailGraph {
       const showLabel = n === this.hover || n.hub || (q && match(n)) || this.scale > 1.4 || n.r > 10;
       if (showLabel && !dim) {
         c.font = `500 ${(n.hub ? 12 : 11) / this.scale}px Geist, system-ui, sans-serif`;
-        c.fillStyle = n.hub ? '#6c6c75' : '#a0a0a8';
+        c.fillStyle = n.hub ? P.hubLabel : P.label;
         c.textAlign = 'center';
         const t = n.label.length > 42 ? `${n.label.slice(0, 40)}…` : n.label;
         c.fillText(t, n.x, n.y + n.r + 12 / this.scale);

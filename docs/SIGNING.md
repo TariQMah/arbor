@@ -1,18 +1,15 @@
-# Code signing (roadmap)
+# Code signing and free distribution
 
-Arbor's Windows and macOS builds are currently **unsigned**: Windows SmartScreen and macOS Gatekeeper show warnings on first launch. Signing needs accounts that only the maintainer can create.
+Arbor is free and open source, and it ships **without paid certificates**. This is what users see, and how each install channel keeps it painless.
 
-## Windows: free for open source
-[SignPath Foundation](https://signpath.org/) signs open-source projects at no cost.
-1. Apply at signpath.org with the repo URL. They require an OSI license (Arbor is MIT) and builds from public CI (GitHub Actions).
-2. Once approved, add the SignPath GitHub Action after the `dist:win` step in `.github/workflows/release.yml`, with the `SIGNPATH_API_TOKEN` repository secret.
+| Platform | How Arbor is signed | First launch |
+|---|---|---|
+| macOS | **Ad-hoc signed** (free; `mac.identity: "-"` in `package.json`). Apple Silicon refuses fully unsigned apps as "damaged", but accepts ad-hoc signed ones. | Homebrew cask: opens normally (the cask clears the quarantine flag). DMG: right-click → *Open* once. |
+| Windows | Unsigned | Scoop: no prompt. Installer: SmartScreen → *More info → Run anyway*. |
+| Linux | Not needed | AppImage, `.deb` and AUR verify with `SHA256SUMS-Linux.txt`. |
 
-## macOS: needs the Apple Developer Program ($99/year)
-1. Enroll, create a **Developer ID Application** certificate, and export it as `.p12`.
-2. Add repository secrets: `CSC_LINK` (base64 .p12), `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`.
-3. In `package.json`, remove `"identity": null` and add `"notarize": true` under `build.mac`. Remove `CSC_IDENTITY_AUTO_DISCOVERY: false` for the macOS job.
+## Optional, still free: Windows signing through SignPath Foundation
+[SignPath Foundation](https://signpath.org/) signs OSI-licensed projects that build on public CI at no cost. Arbor qualifies: it's MIT-licensed and builds on GitHub Actions. The maintainer applies with the repo URL. Once approved, add the SignPath GitHub Action after `dist:win` in `.github/workflows/release.yml` with a `SIGNPATH_API_TOKEN` secret, and SmartScreen warnings fade as the certificate builds reputation.
 
-Signed macOS builds also unlock **in-place auto-update** on macOS. Until then, Arbor only *notifies* Mac users about new versions.
-
-## Linux
-AppImages are verified with the `SHA256SUMS-Linux.txt` attached to each release.
+## Not planned: Apple notarization
+Notarization requires the Apple Developer Program ($99/year). Without it, macOS can't install updates in place, so Mac users get an in-app notice and update with `brew upgrade --cask arbor` or a new DMG.

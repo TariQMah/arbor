@@ -1,5 +1,5 @@
 import {
-  app, BaseWindow, WebContentsView, Menu, clipboard, dialog, ipcMain, net, screen, session,
+  app, BaseWindow, WebContentsView, Menu, clipboard, dialog, ipcMain, nativeTheme, net, screen, session,
   type Session, type WebContents, type Input, type MenuItemConstructorOptions,
 } from 'electron';
 import fs from 'node:fs';
@@ -52,15 +52,21 @@ interface Tab {
   risk?: RiskResult;
 }
 
+/** 'system' follows the OS; 'light' and 'dark' pin Arbor, its pages and web pages' prefers-color-scheme. */
+export type Theme = 'system' | 'light' | 'dark';
+const THEMES: readonly Theme[] = ['system', 'light', 'dark'];
+/** Window and page-view backgrounds, matching the UI's --bg token in each theme. */
+const BG = { dark: '#111214', light: '#f6f6f7' } as const;
+
 interface Settings {
   httpsOnly: boolean; blockTrackers: boolean; phishingProtection: boolean; searchEngine: string;
-  compact: boolean; siteAllowlist: string[]; httpsExceptions: string[]; autoUpdate: boolean;
+  compact: boolean; siteAllowlist: string[]; httpsExceptions: string[]; autoUpdate: boolean; theme: Theme;
   /** The user's own engines. Built-in engines come from BUILTIN_ENGINES; searchEngine holds the default id. */
   searchEngines: SearchEngine[];
 }
 const DEFAULT_SETTINGS: Settings = {
   httpsOnly: true, blockTrackers: true, phishingProtection: true, searchEngine: 'duckduckgo',
-  compact: false, siteAllowlist: [], httpsExceptions: [], autoUpdate: true, searchEngines: [],
+  compact: false, siteAllowlist: [], httpsExceptions: [], autoUpdate: true, searchEngines: [], theme: 'system',
 };
 /** Space icons are Lucide names from SPACE_ICONS. Older builds stored emoji; map those, anything unknown becomes 'circle'. */
 const LEGACY_SPACE_ICONS: Record<string, string> = { '🌿': 'leaf', '💼': 'briefcase', '🧭': 'compass' };
@@ -114,6 +120,8 @@ export class Browser {
 
   constructor(private pagesDir: string, uiDir: string, preload: string) {
     ({ policy: this.policy, sources: this.policySources } = loadPolicy());
+    nativeTheme.themeSource = this.themeSetting();
+    nativeTheme.on('updated', () => { this.paintPages(); this.pushState(); });
 
     this.perms = new PermissionManager(req => this.promptPermission(req));
     this.shield = new Shield({
@@ -131,7 +139,7 @@ export class Browser {
     this.win = new BaseWindow({
       width: 1340, height: 860, minWidth: 720, minHeight: 480, titleBarStyle: 'hidden',
       ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 16, y: 15 } } : {}),
-      backgroundColor: '#111214', title: 'Arbor', show: false,
+      backgroundColor: this.pageBg(), title: 'Arbor', show: false,
     });
     this.ui = new WebContentsView({
       webPreferences: { preload, sandbox: true, contextIsolation: true, nodeIntegration: false, partition: 'arbor-ui' },
@@ -166,6 +174,29 @@ export class Browser {
     this.restore();
     setInterval(() => this.sleepIdleTabs(), 60_000).unref();
     this.updater.start();
+  }
+
+  private themeSetting(): Theme {
+    const t = this.settings.data.theme;
+    return THEMES.includes(t) ? t : 'system';
+  }
+
+  /** The colour the window and page views paint behind content, for the effective theme. */
+  private pageBg(): string { return nativeTheme.shouldUseDarkColors ? BG.dark : BG.light; }
+
+  /** Repaints every background that shows before a page or overlay paints: the window and each page view. */
+  private paintPages(): void {
+    const bg = this.pageBg();
+    this.win.setBackgroundColor(bg);
+    for (const t of this.tabs) t.view?.setBackgroundColor(bg);
+    this.glance?.view.setBackgroundColor(bg);
+    this.popup?.view.setBackgroundColor(bg);
+  }
+
+  /** Applies the theme setting to Chromium (web pages, native dialogs, arbor:// pages) and repaints. */
+  private applyTheme(): void {
+    nativeTheme.themeSource = this.themeSetting();
+    this.paintPages();
   }
 
   /** True while an update is being installed; main.ts then lets the quit through. */
@@ -305,7 +336,7 @@ export class Browser {
       webPreferences: { partition, sandbox: true, contextIsolation: true, nodeIntegration: false, safeDialogs: true, spellcheck: true },
     });
     view.setBorderRadius(10);
-    view.setBackgroundColor('#ffffff');
+    view.setBackgroundColor(this.pageBg());
     view.setVisible(false);
     tab.view = view;
     this.win.contentView.addChildView(view);
@@ -576,7 +607,7 @@ export class Browser {
     const partition = `persist:space-${from.spaceId}`;
     const view = new WebContentsView({ webPreferences: { partition, sandbox: true, contextIsolation: true, nodeIntegration: false, safeDialogs: true } });
     view.setBorderRadius(12);
-    view.setBackgroundColor('#ffffff');
+    view.setBackgroundColor(this.pageBg());
     const g = { view, spaceId: from.spaceId, opener: from.url, url, title: '', loading: true } as NonNullable<Browser['glance']>;
     this.glance = g;
     this.win.contentView.addChildView(view);
@@ -624,7 +655,7 @@ export class Browser {
       webPreferences: { partition, sandbox: true, contextIsolation: true, nodeIntegration: false, enablePreferredSizeMode: true },
     });
     view.setBorderRadius(10);
-    view.setBackgroundColor('#ffffff');
+    view.setBackgroundColor(this.pageBg());
     const p = { view, id, anchor: box };
     this.popup = p;
     const live = () => this.popup === p;
@@ -869,6 +900,8 @@ export class Browser {
       }),
       settings: { ...this.settings.data, httpsOnly: this.setting('httpsOnly'), blockTrackers: this.setting('blockTrackers'),
         phishingProtection: this.setting('phishingProtection'), searchEngine: this.setting('searchEngine') },
+      theme: this.themeSetting(),
+      dark: nativeTheme.shouldUseDarkColors,
       locked: this.lockedKeys(),
       organization: this.policy.organization,
       extensionInstallBlocked: !!this.policy.extensionInstallBlocked,
@@ -938,7 +971,11 @@ export class Browser {
       fs.writeFileSync(path.join(dir, `${name}.json`), JSON.stringify({ scale: screen.getPrimaryDisplay().scaleFactor, layers }));
     };
     const ui = (c: string) => this.ui.webContents.send('command', c);
+    const setTheme = (t: Theme) => this.ui.webContents.executeJavaScript(`window.arbor.call('setSetting', 'theme', '${t}')`);
+    const escape = () => this.ui.webContents.executeJavaScript(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
     await wait(4000);
+    // Every dark shot below is taken under an explicit dark theme, whatever the host's system theme is.
+    await setTheme('dark'); await wait(800);
     // New tab page: the first thing a user sees after opening a tab.
     const fresh = this.newTab(); await wait(1200); await shot('0-newtab'); this.closeTab(fresh.id); await wait(300);
     for (const u of ['https://en.wikipedia.org/wiki/Tree_(graph_theory)', 'https://en.wikipedia.org/wiki/Graph_theory', 'https://news.ycombinator.com'])
@@ -1024,6 +1061,22 @@ export class Browser {
     await wait(300); await shot('13-search-settings');
     await js(`document.getElementById('sec-close').click()`);
     await wait(300);
+    // Light theme, through the same IPC the Security Center's Appearance control uses.
+    await setTheme('light'); await wait(800);
+    const probe = (code: string) => this.ui.webContents.executeJavaScript(code) as Promise<string>;
+    console.log(`[selftest] light: dataset=${await probe(`document.documentElement.dataset.theme`)} body=${await probe(`getComputedStyle(document.body).backgroundColor`)} nativeDark=${nativeTheme.shouldUseDarkColors}`);
+    await shot('14-light-main');
+    ui('palette'); await wait(800); await shot('15-light-palette'); await escape(); await wait(300);
+    ui('security'); await wait(1500);
+    await js(`document.querySelector('[data-sec=site]').click()`); await wait(800); await shot('16-light-security');
+    await js(`document.getElementById('sec-close').click()`); await wait(300);
+    ui('graph'); await wait(3500); await shot('17-light-graph'); await escape(); await wait(300);
+    const lightTab = this.newTab(); await wait(1200); await shot('18-light-newtab'); this.closeTab(lightTab.id); await wait(300);
+    ui('security'); await wait(1200);
+    await js(`document.querySelector('[data-sec=data]').click()`); await wait(800); await shot('19-light-data');
+    await js(`document.getElementById('sec-close').click()`); await wait(300);
+    await setTheme('system'); await wait(500);
+    console.log(`[selftest] theme restored: ${await js(`window.arbor.call('getState').then(s => s.settings.theme)`)}`);
     console.log('[selftest] done');
     app.quit();
   }
@@ -1200,13 +1253,16 @@ export class Browser {
       setSetting: (key: keyof Settings, value: never) => {
         if (key === 'autoUpdate') { this.setAutoUpdate(!!value); return; }
         if (this.lockedKeys().includes(key)) return;
+        if (key === 'theme' && !THEMES.includes(value as Theme)) return;
         (this.settings.data as unknown as Record<string, unknown>)[key] = value;
-        this.settings.save(); this.pushState();
+        this.settings.save();
+        if (key === 'theme') this.applyTheme();
+        this.pushState();
       },
       resetSettings: () => {
         this.settings.data = { ...DEFAULT_SETTINGS, siteAllowlist: [], httpsExceptions: [], searchEngines: [] };
         this.keymap.reset();
-        this.settings.save(); this.layout(); this.pushState();
+        this.settings.save(); this.applyTheme(); this.layout(); this.pushState();
         this.updater.start();
       },
       // Keyboard shortcuts
