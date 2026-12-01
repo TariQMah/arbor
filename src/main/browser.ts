@@ -17,6 +17,7 @@ import { loadPolicy, isDomainBlocked, POLICY_SETTING_KEYS, type Policy } from '.
 import { Keymap } from './keymap';
 import { accelFrom, COMMANDS } from '../shared/accel';
 import { ExtensionHost, type ExtManifest, type InstallRequest } from './extensions';
+import { Updater } from './updater';
 import { classifyManifest, isExtensionAllowed } from '../shared/extension-risk';
 
 const SIDEBAR = 264;
@@ -54,11 +55,11 @@ interface Tab {
 
 interface Settings {
   httpsOnly: boolean; blockTrackers: boolean; phishingProtection: boolean; searchEngine: string;
-  compact: boolean; siteAllowlist: string[]; httpsExceptions: string[];
+  compact: boolean; siteAllowlist: string[]; httpsExceptions: string[]; autoUpdate: boolean;
 }
 const DEFAULT_SETTINGS: Settings = {
   httpsOnly: true, blockTrackers: true, phishingProtection: true, searchEngine: 'duckduckgo',
-  compact: false, siteAllowlist: [], httpsExceptions: [],
+  compact: false, siteAllowlist: [], httpsExceptions: [], autoUpdate: true,
 };
 const DEFAULT_SPACES: Space[] = [
   { id: 'personal', name: 'Personal', color: '#6fbf73', icon: '🌿' },
@@ -99,6 +100,7 @@ export class Browser {
   private perms: PermissionManager;
   private shield: Shield;
   private extensions: ExtensionHost;
+  private updater: Updater;
 
   constructor(private pagesDir: string, uiDir: string, preload: string) {
     ({ policy: this.policy, sources: this.policySources } = loadPolicy());
@@ -142,9 +144,28 @@ export class Browser {
       onChange: () => { if (!this.ui.webContents.isDestroyed()) this.ui.webContents.send('extensions'); },
     });
 
+    this.updater = new Updater({
+      onStatus: s => { if (!this.ui.webContents.isDestroyed()) this.ui.webContents.send('update', s); },
+      autoEnabled: () => this.settings.data.autoUpdate,
+      policyDisabled: () => this.policy.disableAutoUpdate === true,
+      beforeInstall: () => this.shutdown(),
+    });
+
     this.registerIpc();
     this.restore();
     setInterval(() => this.sleepIdleTabs(), 60_000).unref();
+    this.updater.start();
+  }
+
+  /** True while an update is being installed; main.ts then lets the quit through. */
+  get installingUpdate(): boolean { return this.updater.installingUpdate; }
+
+  private setAutoUpdate(on: boolean): void {
+    if (this.policy.disableAutoUpdate === true) return;
+    this.settings.data.autoUpdate = on;
+    this.settings.save();
+    this.updater.start();
+    this.pushState();
   }
 
   // ───────────────────────────── settings / policy ─────────────────────────────
@@ -746,6 +767,8 @@ export class Browser {
       locked: this.lockedKeys(),
       organization: this.policy.organization,
       extensionInstallBlocked: !!this.policy.extensionInstallBlocked,
+      version: app.getVersion(),
+      updatePolicyLocked: this.policy.disableAutoUpdate === true,
       shield: { ready: !!this.shield.blocker, total: this.shield.totalBlocked },
       split: this.split,
       glanceOpen: !!this.glance,
@@ -859,6 +882,15 @@ export class Browser {
     } catch (err) {
       console.log('[selftest] extension error: ' + (err instanceof Error ? err.stack ?? err.message : String(err)));
     }
+    // Updates card: a dev build with no network, so the status shows the disabled reason.
+    await this.ui.webContents.executeJavaScript("document.getElementById('open-security').click()");
+    await wait(800);
+    await this.ui.webContents.executeJavaScript("document.querySelector('[data-sec=protection]').click()");
+    await wait(1000);
+    await this.ui.webContents.executeJavaScript("document.getElementById('upd-check').scrollIntoView({ block: 'center' })");
+    await wait(300); await shot('11-updates');
+    await this.ui.webContents.executeJavaScript("document.getElementById('sec-close').click()");
+    await wait(300);
     console.log('[selftest] done');
     app.quit();
   }
@@ -990,6 +1022,12 @@ export class Browser {
         const t = this.savedTrails.get(id);
         if (t) clipboard.writeText(trailToMarkdown(t));
       },
+      // Updates
+      updateStatus: () => this.updater.status,
+      checkForUpdates: () => this.updater.check(),
+      restartToUpdate: () => this.updater.restartToUpdate(),
+      openReleasePage: () => this.updater.openReleasePage(),
+      setAutoUpdate: (on: boolean) => this.setAutoUpdate(!!on),
       // Security
       securityReport: () => this.securityReport(),
       // Extensions
@@ -1001,6 +1039,7 @@ export class Browser {
       },
       openWebStore: () => this.newTab('https://chromewebstore.google.com/'),
       setSetting: (key: keyof Settings, value: never) => {
+        if (key === 'autoUpdate') { this.setAutoUpdate(!!value); return; }
         if (this.lockedKeys().includes(key)) return;
         (this.settings.data as unknown as Record<string, unknown>)[key] = value;
         this.settings.save(); this.pushState();
@@ -1009,6 +1048,7 @@ export class Browser {
         this.settings.data = { ...DEFAULT_SETTINGS, siteAllowlist: [], httpsExceptions: [] };
         this.keymap.reset();
         this.settings.save(); this.layout(); this.pushState();
+        this.updater.start();
       },
       // Keyboard shortcuts
       getKeymap: () => this.keymap.list(),

@@ -33,7 +33,8 @@ if (!app.requestSingleInstanceLock()) {
   // Pause the quit until every page is really destroyed (see Browser.shutdown).
   let pagesClosed = false;
   app.on('before-quit', e => {
-    if (pagesClosed || !browser) return;
+    // An update install has already closed every page (Browser.shutdown), so it quits straight through.
+    if (pagesClosed || !browser || browser.installingUpdate) return;
     e.preventDefault();
     void browser.shutdown().finally(() => { pagesClosed = true; app.quit(); });
   });

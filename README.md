@@ -3,9 +3,16 @@
 <p align="center"><b>A browser where your browsing is a graph, with security you can actually read.</b><br>
 Chromium engine · vertical tabs · isolated spaces · live Trail Graph · built-in Security Center</p>
 
+<p align="center">
+<a href="https://github.com/adityaaravind/arbor/releases"><img src="https://img.shields.io/github/v/release/adityaaravind/arbor?include_prereleases&label=release" alt="Latest release"></a>
+<a href="https://github.com/adityaaravind/arbor/actions/workflows/ci.yml"><img src="https://github.com/adityaaravind/arbor/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+<a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license"></a>
+<a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/PRs-welcome-brightgreen" alt="PRs welcome"></a>
+</p>
+
 <p align="center"><img src="docs/screenshots/trail-graph.png" width="760" alt="Trail Graph"></p>
 
-> **Status: beta.** Linux AppImage today. Windows and macOS builds come from CI on each release.
+> **Status: beta. Free and open source (MIT).** Downloads for Linux, Windows and macOS (Apple Silicon and Intel) are on the [releases page](https://github.com/adityaaravind/arbor/releases). Arbor collects no telemetry. The only network requests it makes in the background are update checks, which you can turn off, and the tracker filter-list download.
 
 ## Why Arbor?
 
@@ -50,11 +57,11 @@ One panel for everyday users and for IT.
 <p align="center"><img src="docs/screenshots/glance.png" width="49%" alt="Glance preview"> <img src="docs/screenshots/split-view.png" width="49%" alt="Split view"></p>
 
 ### 🧩 Chrome extensions, audited
-Install extensions straight from the **Chrome Web Store**, something Firefox-based browsers like Zen can't do. Before anything installs, Arbor shows in plain language what the extension will be able to do. **Security Center → Extensions** rates every installed extension as high, medium or low risk: *"Read and change all your data on every website"* or *"Read your browsing history"*, not raw permission names. Admins can set `extensionAllowlist`, `extensionBlocklist` or `extensionInstallBlocked` in `policies.json`.
+Extension icons sit in the sidebar, and clicking one opens its popup. Install extensions straight from the **Chrome Web Store**, something Firefox-based browsers like Zen can't do. Before anything installs, Arbor shows in plain language what the extension will be able to do. **Security Center → Extensions** rates every installed extension as high, medium or low risk: *"Read and change all your data on every website"* or *"Read your browsing history"*, not raw permission names. Admins can set `extensionAllowlist`, `extensionBlocklist` or `extensionInstallBlocked` in `policies.json`.
 
 <p align="center"><img src="docs/screenshots/extensions.png" width="70%" alt="Extension audit"></p>
 
-> **Beta limits:** extensions that work by changing pages work well (Dark Reader, site customizers, many productivity tools). Extensions that depend on a **toolbar popup**, such as most password managers, are limited for now. Electron also lacks `declarativeNetRequest`, so MV3 ad blockers won't run, but Arbor's built-in shield covers that. See [ADR-002](docs/ADR-002-extensions.md).
+> **Beta limits:** Electron implements only part of Chrome's extension API. Content-script extensions (Dark Reader, site customizers) work well. Popups open, but extensions that rely on missing APIs such as `chrome.tabs` may not fully work. This affects some password managers, and Dark Reader's own popup ([#4](https://github.com/adityaaravind/arbor/issues/4)). Electron also lacks `declarativeNetRequest`, so MV3 ad blockers won't run, but Arbor's built-in shield covers that. See [ADR-002](docs/ADR-002-extensions.md).
 
 ### ✨ Zen-class UX
 Vertical tabs with pinned favicons, drag to reorder, **spaces** with emoji and color (the whole UI tints to match), **compact mode** (`Ctrl+\`, hover the left edge to peek), a **command palette** (`Ctrl+K`) over tabs, trail history and commands, **tab sleep** (idle tabs unload after 30 minutes; restored sessions load lazily), find in page, audio indicators and mute, and space export/import.
@@ -146,9 +153,21 @@ scripts/composite.sh /tmp/arbor-shots        # stitch captured layers into full-
 - **v0.2:** ~~split view~~ ✅, ~~Glance~~ ✅, ~~editable shortcuts~~ ✅, saved trails, policy-managed extension allowlist
 - **v0.3:** ~~saved trails~~ ✅, ~~Windows and macOS builds~~ ✅
 - **v0.4:** ~~Chrome extensions (Web Store installs) with an extension-permission audit~~ ✅
-- **v0.5:** toolbar popups for extensions, auto-update, code signing
+- **v0.5:** ~~extension toolbar popups~~ ✅, ~~automatic updates~~ ✅, ~~open-source contributor setup~~ ✅
+- **v0.6:** code signing ([guide](docs/SIGNING.md)), fuller `chrome.tabs` support, light theme
 - **Later:** end-to-end encrypted sync, shareable trails
+
+## Contributing
+
+Arbor is open source and contributions are welcome: code, bug reports, phishing domains the detector misses, docs, design.
+
+- Start with [CONTRIBUTING.md](CONTRIBUTING.md) for setup, project layout and the PR checklist
+- Pick up a [`good first issue`](https://github.com/adityaaravind/arbor/labels/good%20first%20issue) or [`help wanted`](https://github.com/adityaaravind/arbor/labels/help%20wanted) issue
+- Ask questions and share ideas in [Discussions](https://github.com/adityaaravind/arbor/discussions)
+- Report vulnerabilities **privately**: see [SECURITY.md](SECURITY.md)
+
+Everyone taking part is expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## License
 
-MIT © Aditya Aravind
+[MIT](LICENSE) © Aditya Aravind

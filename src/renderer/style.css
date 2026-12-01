@@ -68,6 +68,10 @@ img.fav { background: none; }
 .tab .riskdot { width: 6px; height: 6px; border-radius: 50%; background: var(--danger); flex: none; }
 
 footer { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 8px; }
+/* Update pill: top of the footer, hidden unless an update is ready, available or downloading */
+#update-pill { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 4px 4px 10px; border-radius: 8px; font-size: 12px; background: color-mix(in srgb, var(--space) 14%, var(--bg2)); border: 1px solid color-mix(in srgb, var(--space) 40%, transparent); }
+#update-pill .msg { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+#update-pill .btn { height: 24px; padding: 0 10px; }
 #ext-actions { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; }
 #ext-actions:empty { display: none; }
 #ext-actions button { width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center; }

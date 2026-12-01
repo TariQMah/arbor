@@ -88,5 +88,7 @@ jobs:
             release/*.exe
             release/*.dmg
             release/SHA256SUMS-*.txt
+            release/latest*.yml
+            release/*.blockmap
           prerelease: ${{ contains(github.ref_name, 'beta') }}
           fail_on_unmatched_files: false

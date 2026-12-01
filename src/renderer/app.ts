@@ -1,5 +1,6 @@
 import { TrailGraph, timeAgo, type GNodeIn, type GEdgeIn } from './graph';
 import { accelFrom, formatAccel } from '../shared/accel';
+import { statusText, type UpdateStatus } from '../shared/update';
 
 // ───────────────────────────── bridge types ─────────────────────────────
 interface Space { id: string; name: string; color: string; icon: string }
@@ -11,9 +12,10 @@ interface TabInfo {
 }
 interface State {
   spaces: Space[]; activeSpaceId: string; activeTabId?: number; tabs: TabInfo[];
-  settings: { httpsOnly: boolean; blockTrackers: boolean; phishingProtection: boolean; searchEngine: string; compact: boolean; siteAllowlist: string[]; httpsExceptions: string[] };
+  settings: { httpsOnly: boolean; blockTrackers: boolean; phishingProtection: boolean; searchEngine: string; compact: boolean; siteAllowlist: string[]; httpsExceptions: string[]; autoUpdate: boolean };
   split?: { a: number; b: number; ratio: number }; glanceOpen: boolean;
   locked: string[]; organization?: string; extensionInstallBlocked?: boolean; shield: { ready: boolean; total: number }; maximized: boolean; platform: string;
+  version: string; updatePolicyLocked: boolean;
 }
 interface PermissionPrompt { id: number; origin: string; permission: string; detail: string }
 declare global {
@@ -49,6 +51,7 @@ let permQueue: PermissionPrompt[] = [];
 let find: { open: boolean; text: string; active: number; matches: number } = { open: false, text: '', active: 0, matches: 0 };
 let overlay: 'palette' | 'graph' | 'security' | 'dialog' | null = null;
 let lastInset = -1;
+let U: UpdateStatus | undefined;   // latest update status from the main process
 const NEWTAB = 'arbor://pages/newtab.html';
 
 const activeTab = () => S?.tabs.find(t => t.id === S.activeTabId);
@@ -125,6 +128,11 @@ api.on('command', (c: string) => {
 api.on('permission', (p: PermissionPrompt) => { permQueue.push(p); renderBanners(); });
 api.on('find', (r: { active: number; matches: number }) => { find.active = r.active; find.matches = r.matches; renderBanners(); });
 api.on('extensions', () => { void renderActions(); });
+api.on('update', (s: UpdateStatus) => {
+  U = s; renderUpdatePill();
+  if (overlay === 'security' && secTab === 'protection') void renderSecurity();
+});
+void api.call<UpdateStatus>('updateStatus').then(s => { U = s; renderUpdatePill(); });
 void api.call<State>('getState').then(s => { S = s; render(); });
 void renderActions();
 
@@ -163,6 +171,23 @@ function render() {
   renderBanners();
   renderSplitter();
   if (overlay === 'security') void renderSecurity();
+}
+
+// Update pill: sits at the top of the sidebar footer and is hidden unless there is something to act on.
+function renderUpdatePill() {
+  const el = $('#update-pill');
+  const u = U;
+  let label = '';
+  let action: [string, string] | undefined;
+  if (u?.state === 'ready') { label = `Update ready · v${u.version ?? ''}`; action = ['Restart', 'restartToUpdate']; }
+  else if (u?.state === 'available') { label = `Arbor v${u.version ?? ''} is available`; action = ['Download', 'openReleasePage']; }
+  else if (u?.state === 'downloading') label = `Downloading update… ${Math.round(u.percent ?? 0)}%`;
+  el.classList.toggle('hidden', !label);
+  if (!label) { el.replaceChildren(); return; }
+  const msg = document.createElement('span'); msg.className = 'msg'; msg.textContent = label;
+  const btn = document.createElement('button'); btn.className = 'btn primary';
+  if (action) { btn.textContent = action[0]; btn.onclick = () => void api.call(action![1]); }
+  el.replaceChildren(msg, ...(action ? [btn] : []));
 }
 
 // ───────────────────────────── split view divider ─────────────────────────────
@@ -447,6 +472,7 @@ const COMMANDS: [string, string, () => void][] = [
   ['Manage extensions', '', () => openSecurity('extensions')],
   ['Chrome Web Store', '', () => api.call('openWebStore')],
   ['Find in page', 'find', () => openFind()],
+  ['Check for updates', '', () => api.call('checkForUpdates')],
 ];
 const hintFor = (id: string) => (id && id in keymapCache ? formatAccel(keymapCache[id]!) : '');
 let pItems: PItem[] = []; let pSel = 0;
@@ -640,7 +666,9 @@ async function renderSecurity() {
   if (secTab === 'breach') { if (!body.querySelector('#pw')) renderBreach(body); return; }
   if (secTab === 'shortcuts') { await renderShortcuts(body); return; }
   if (secTab === 'extensions') { await renderExtensions(body); return; }
+  const tab = secTab;
   const r = await api.call<Report>('securityReport');
+  if (tab !== secTab) return;   // the user switched tabs while the report was loading
   const managed = S.organization ? `<div class="managed">Some settings are managed by ${esc(S.organization)}</div>` : S.locked.length ? '<div class="managed">Some settings are managed by your organization</div>' : '';
   if (secTab === 'site') {
     const web = /^https?:/.test(r.url);
@@ -681,12 +709,22 @@ async function renderSecurity() {
         <div class="kv"><span>Active policy files</span><span>${r.policy.sources.length ? r.policy.sources.map(esc).join('<br>') : 'none'}</span></div>
         <div class="kv"><span>Policy keys</span><span>${r.policy.keys.map(esc).join(', ') || '—'}</span></div>
         <div class="actions"><button class="btn" id="export-report">Export security report</button><button class="btn" id="reset-settings">Reset to defaults</button></div>
+      </div>
+      <div class="card"><h3>Updates</h3>
+        <div class="kv"><span>Current version</span><span>${esc(S.version)}</span></div>
+        <div class="kv"><span>Check for updates automatically</span><input type="checkbox" id="upd-auto" ${S.settings.autoUpdate ? 'checked' : ''} ${S.updatePolicyLocked ? 'disabled' : ''}></div>
+        ${S.updatePolicyLocked ? '<div class="managed">Update checks are managed by your organization</div>' : ''}
+        <div class="actions"><button class="btn" id="upd-check">Check now</button>${U?.state === 'ready' ? '<button class="btn primary" id="upd-restart">Restart to update</button>' : ''}</div>
+        <div class="muted" id="upd-status">${esc(U ? statusText(U) : '')}</div>
       </div></div>`;
     body.querySelectorAll<HTMLButtonElement>('[data-set]').forEach(b => b.onclick = () => {
       const k = b.dataset.set!; if (S.locked.includes(k)) return;
       api.call('setSetting', k, !(S.settings as unknown as Record<string, boolean>)[k]);
     });
     body.querySelector<HTMLSelectElement>('#engine')!.onchange = e => api.call('setSetting', 'searchEngine', (e.target as HTMLSelectElement).value);
+    body.querySelector<HTMLInputElement>('#upd-auto')!.onchange = e => api.call('setAutoUpdate', (e.target as HTMLInputElement).checked);
+    body.querySelector<HTMLButtonElement>('#upd-check')!.onclick = () => void api.call('checkForUpdates');
+    body.querySelector<HTMLButtonElement>('#upd-restart')?.addEventListener('click', () => void api.call('restartToUpdate'));
     body.querySelector<HTMLButtonElement>('#export-report')!.onclick = () => api.call('exportReport');
     body.querySelector<HTMLButtonElement>('#reset-settings')!.onclick = () => { if (confirm('Reset all Arbor settings to defaults? Tabs, spaces and your trail are kept.')) api.call('resetSettings'); };
   } else if (secTab === 'permissions') {

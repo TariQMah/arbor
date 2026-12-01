@@ -63,11 +63,20 @@
     "artifactName": "Arbor-${version}-${arch}.${ext}",
     "directories": {
       "output": "release"
-    }
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "adityaaravind",
+        "repo": "arbor",
+        "releaseType": "prerelease"
+      }
+    ]
   },
   "dependencies": {
     "@ghostery/adblocker-electron": "^2.20.3",
-    "electron-chrome-web-store": "^0.13.0"
+    "electron-chrome-web-store": "^0.13.0",
+    "electron-updater": "^6.8.11"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
