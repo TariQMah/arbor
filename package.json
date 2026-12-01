@@ -10,7 +10,10 @@
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
     "start": "npm run build && electron .",
-    "dist": "npm run build && electron-builder --linux AppImage",
+    "dist": "npm run build && electron-builder --linux AppImage --publish never",
+    "dist:linux": "npm run build && electron-builder --linux AppImage --publish never",
+    "dist:win": "npm run build && electron-builder --win nsis --publish never",
+    "dist:mac": "npm run build && electron-builder --mac dmg --publish never",
     "test": "esbuild test/*.test.ts --bundle --platform=node --outdir=.test --log-level=warning && node --test .test/"
   },
   "build": {
@@ -31,6 +34,31 @@
         "x-scheme-handler/https",
         "text/html"
       ]
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "assets/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Arbor-Setup-${version}-${arch}.${ext}"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "category": "public.app-category.productivity",
+      "icon": "assets/icon.png",
+      "identity": null
     },
     "artifactName": "Arbor-${version}-${arch}.${ext}",
     "directories": {

@@ -12,6 +12,8 @@ import { PermissionManager, type PromptRequest } from './security/permissions';
 import { analyzeHost, type RiskResult } from './security/lookalike';
 import { pwnedCount } from './security/breach';
 import { loadPolicy, isDomainBlocked, POLICY_SETTING_KEYS, type Policy } from './policy';
+import { Keymap } from './keymap';
+import { accelFrom, COMMANDS } from '../shared/accel';
 
 const SIDEBAR = 264;
 const PAD = 8;
@@ -82,6 +84,9 @@ export class Browser {
   private saved = new JsonStore<{ spaces: Space[]; activeSpaceId: string; tabs: { url: string; title: string; favicon?: string; spaceId: string; pinned: boolean }[] }>(
     'session', { spaces: DEFAULT_SPACES, activeSpaceId: 'personal', tabs: [] });
   private trail = new TrailStore();
+  private keymap = new Keymap();
+  /** True while the Security Center is capturing a new shortcut; the UI's keys are then not acted on here. */
+  private recording = false;
   private policy: Policy;
   private policySources: string[];
   private perms: PermissionManager;
@@ -112,7 +117,7 @@ export class Browser {
     });
     this.ui.setBackgroundColor('#00000000');
     this.win.contentView.addChildView(this.ui);
-    this.ui.webContents.on('before-input-event', (e, input) => this.onInput(e, input));
+    this.ui.webContents.on('before-input-event', (e, input) => this.onInput(e, input, this.ui.webContents));
     this.ui.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     this.ui.webContents.on('will-navigate', e => e.preventDefault());
     void this.ui.webContents.loadFile(path.join(uiDir, 'index.html'));
@@ -505,36 +510,57 @@ export class Browser {
       if (i.key === 'Escape') { e.preventDefault(); this.closeGlance(); return; }
       if ((i.control || i.meta) && i.key === 'Enter') { e.preventDefault(); this.promoteGlance(i.shift); return; }
     }
+    if (this.recording && src === this.ui.webContents) return;
+
     const mod = i.control || i.meta;
     const k = i.key.toLowerCase();
     const run = (fn: () => void) => { e.preventDefault(); fn(); };
     const wc = this.active?.view?.webContents;
     const cmd = (name: string) => { this.ui.webContents.focus(); this.ui.webContents.send('command', name); };
 
-    if (mod && !i.shift && k === 't') return run(() => { this.newTab(); cmd('focus-url'); });
-    if (mod && i.shift && k === 't') return run(() => { const c = this.closed.pop(); if (c) this.newTab(c.url, { spaceId: c.spaceId }); });
-    if (mod && k === 'w') return run(() => { const a = this.active; if (a) this.closeTab(a.id); });
-    if (mod && k === 'l') return run(() => cmd('focus-url'));
-    if (mod && k === 'k') return run(() => cmd('palette'));
-    if (mod && !i.shift && k === 'f') return run(() => cmd('find'));
-    if (mod && i.shift && k === 'g') return run(() => cmd('graph'));
-    if (mod && i.shift && k === 's') return run(() => cmd('security'));
-    if (mod && k === '\\') return run(() => this.toggleCompact());
-    if (mod && i.shift && k === 'e') return run(() => {
-      if (this.split) return this.unsplit();
-      const ts = this.spaceTabs(); const i2 = ts.findIndex(t => t.id === this.active?.id); const other = ts[i2 + 1] ?? ts[i2 - 1];
-      if (other) this.splitWith(other.id);
-    });
-    if ((mod && k === 'r') || k === 'f5') return run(() => (i.shift ? wc?.reloadIgnoringCache() : wc?.reload()));
-    if (i.alt && k === 'arrowleft') return run(() => wc?.navigationHistory.goBack());
-    if (i.alt && k === 'arrowright') return run(() => wc?.navigationHistory.goForward());
-    if (mod && k === 'tab') return run(() => this.cycleTab(i.shift ? -1 : 1));
-    if (mod && i.alt && /^[1-9]$/.test(k)) return run(() => { const s = this.saved.data.spaces[+k - 1]; if (s) this.switchSpace(s.id); });
-    if (mod && !i.alt && /^[1-9]$/.test(k)) return run(() => { const ts = this.spaceTabs(); const t = k === '9' ? ts.at(-1) : ts[+k - 1]; if (t) this.activate(t.id); });
-    if (mod && (k === '=' || k === '+')) return run(() => wc && wc.setZoomLevel(wc.getZoomLevel() + 0.5));
-    if (mod && k === '-') return run(() => wc && wc.setZoomLevel(wc.getZoomLevel() - 0.5));
-    if (mod && k === '0') return run(() => wc?.setZoomLevel(0));
-    if (!this.policy.disableDevTools && (k === 'f12' || (mod && i.shift && k === 'i'))) return run(() => wc?.toggleDevTools());
+    // Fixed: Ctrl+1..9 switches tabs, Ctrl+Alt+1..9 switches spaces (not rebindable).
+    const digit = /^Digit[1-9]$/.test(i.code) ? i.code.slice(5) : /^[1-9]$/.test(k) ? k : null;
+    if (digit && mod && !i.shift && i.alt) return run(() => { const s = this.saved.data.spaces[+digit - 1]; if (s) this.switchSpace(s.id); });
+    if (digit && mod && !i.shift && !i.alt) return run(() => { const ts = this.spaceTabs(); const t = digit === '9' ? ts.at(-1) : ts[+digit - 1]; if (t) this.activate(t.id); });
+
+    const actions: Record<string, () => void> = {
+      newTab: () => { this.newTab(); cmd('focus-url'); },
+      reopenTab: () => { const c = this.closed.pop(); if (c) this.newTab(c.url, { spaceId: c.spaceId }); },
+      closeTab: () => { const a = this.active; if (a) this.closeTab(a.id); },
+      focusUrl: () => cmd('focus-url'),
+      palette: () => cmd('palette'),
+      find: () => cmd('find'),
+      graph: () => cmd('graph'),
+      security: () => cmd('security'),
+      compact: () => this.toggleCompact(),
+      split: () => this.toggleSplit(),
+      reload: () => wc?.reload(),
+      hardReload: () => wc?.reloadIgnoringCache(),
+      back: () => wc?.navigationHistory.goBack(),
+      forward: () => wc?.navigationHistory.goForward(),
+      nextTab: () => this.cycleTab(1),
+      prevTab: () => this.cycleTab(-1),
+      zoomIn: () => wc?.setZoomLevel(wc.getZoomLevel() + 0.5),
+      zoomOut: () => wc?.setZoomLevel(wc.getZoomLevel() - 0.5),
+      zoomReset: () => wc?.setZoomLevel(0),
+      devtools: () => { if (!this.policy.disableDevTools) wc?.toggleDevTools(); },
+    };
+
+    const accel = accelFrom({ code: i.code, key: i.key, ctrl: i.control, alt: i.alt, shift: i.shift, meta: i.meta });
+    const id = accel ? this.keymap.lookup(accel) : undefined;
+    const action = id ? actions[id] : undefined;
+    if (action) return run(action);
+
+    // Fixed aliases for keys that are not in the rebindable table.
+    if (!this.policy.disableDevTools && mod && i.shift && k === 'i') return run(() => wc?.toggleDevTools());
+    if (k === 'f5') return run(() => (i.shift ? wc?.reloadIgnoringCache() : wc?.reload()));
+    if (mod && k === '+') return run(() => wc?.setZoomLevel(wc.getZoomLevel() + 0.5));
+  }
+
+  private toggleSplit(): void {
+    if (this.split) return this.unsplit();
+    const ts = this.spaceTabs(); const i2 = ts.findIndex(t => t.id === this.active?.id); const other = ts[i2 + 1] ?? ts[i2 - 1];
+    if (other) this.splitWith(other.id);
   }
 
   private cycleTab(dir: number): void {
@@ -611,7 +637,7 @@ export class Browser {
 
   persistAll(): void {
     this.persist();
-    this.saved.flush(); this.settings.flush(); this.trail.flush(); this.perms.flush();
+    this.saved.flush(); this.settings.flush(); this.trail.flush(); this.perms.flush(); this.keymap.flush();
   }
 
   private restore(): void {
@@ -647,6 +673,10 @@ export class Browser {
     await wait(3000);
     await shot('1-main');
     ui('security'); await wait(1500); await shot('2-security');
+    await this.ui.webContents.executeJavaScript("document.querySelector('[data-sec=shortcuts]').click()");
+    this.keymap.set('graph', 'Ctrl+Shift+Y'); await wait(200);
+    await this.ui.webContents.executeJavaScript("document.querySelector('[data-sec=protection]').click(); document.querySelector('[data-sec=shortcuts]').click()");
+    await wait(800); await shot('2b-shortcuts'); this.keymap.reset();
     ui('palette'); await wait(800); await shot('3-palette');
     ui('graph'); await wait(3500); await shot('4-graph');
     ui('graph'); await wait(500);
@@ -757,8 +787,17 @@ export class Browser {
       },
       resetSettings: () => {
         this.settings.data = { ...DEFAULT_SETTINGS, siteAllowlist: [], httpsExceptions: [] };
+        this.keymap.reset();
         this.settings.save(); this.layout(); this.pushState();
       },
+      // Keyboard shortcuts
+      getKeymap: () => this.keymap.list(),
+      setShortcut: (id: string, accel: string | null) => {
+        const r = this.keymap.set(id, accel);
+        return { error: r.error, stolenFrom: r.stolenFrom && COMMANDS.find(c => c.id === r.stolenFrom)?.label };
+      },
+      resetShortcuts: (id?: string) => this.keymap.reset(id),
+      setRecording: (on: boolean) => { this.recording = !!on; },
       toggleSiteShield: (host: string) => {
         const list = this.settings.data.siteAllowlist;
         const i = list.indexOf(host);

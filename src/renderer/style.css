@@ -179,3 +179,5 @@ body.compact:not(.peek) #glance { left: 8px; }
 #splitter:hover::after, #splitter.drag::after { background: var(--space); height: 72px; }
 .tab.insplit { box-shadow: inset 2px 0 0 var(--space); }
 .tab .splitmark { color: var(--space); display: grid; } .tab .splitmark svg { width: 13px; height: 13px; }
+kbd.modified { color: var(--space); border-color: var(--space); }
+.err { color: var(--danger); }

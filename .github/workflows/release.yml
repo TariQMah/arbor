@@ -1,0 +1,92 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  # Create the release once, up front, so the three build jobs don't race to create it.
+  create-release:
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create release if missing
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view "${{ github.ref_name }}" --repo "${{ github.repository }}" >/dev/null 2>&1 || \
+            gh release create "${{ github.ref_name }}" --repo "${{ github.repository }}" --title "Arbor ${{ github.ref_name }}" \
+              --generate-notes ${{ contains(github.ref_name, 'beta') && '--prerelease' || '' }}
+
+  package:
+    name: Package (${{ matrix.os }})
+    needs: create-release
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        include:
+          - os: ubuntu-latest
+            script: dist:linux
+          - os: windows-latest
+            script: dist:win
+          - os: macos-latest
+            script: dist:mac
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Test
+        run: npm test
+
+      - name: Package
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npm run ${{ matrix.script }}
+
+      - name: Compute SHA256 checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          out="release/SHA256SUMS-${{ runner.os }}.txt"
+          : > "$out"
+          shopt -s nullglob
+          for f in release/*.AppImage release/*.exe release/*.dmg; do
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum "$f" >> "$out"
+            else
+              shasum -a 256 "$f" >> "$out"
+            fi
+          done
+          cat "$out"
+
+      - name: Upload to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release/*.AppImage
+            release/*.exe
+            release/*.dmg
+            release/SHA256SUMS-*.txt
+          prerelease: ${{ contains(github.ref_name, 'beta') }}
+          fail_on_unmatched_files: false

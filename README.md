@@ -5,7 +5,7 @@ Chromium engine · vertical tabs · isolated spaces · live Trail Graph · built
 
 <p align="center"><img src="docs/screenshots/trail-graph.png" width="760" alt="Trail Graph"></p>
 
-> **Status: v0.1.0-beta.** Linux AppImage available. Windows and macOS builds are on the [roadmap](#roadmap).
+> **Status: beta.** Linux AppImage today. Windows and macOS builds come from CI on each release.
 
 ## Why Arbor?
 
@@ -46,15 +46,24 @@ One panel for everyday users and for IT.
 ### ✨ Zen-class UX
 Vertical tabs with pinned favicons, drag to reorder, **spaces** with emoji and color (the whole UI tints to match), **compact mode** (`Ctrl+\`, hover the left edge to peek), a **command palette** (`Ctrl+K`) over tabs, trail history and commands, **tab sleep** (idle tabs unload after 30 minutes; restored sessions load lazily), find in page, audio indicators and mute, and space export/import.
 
-## Install (Linux)
+## Install
 
+Download from **[Releases](https://github.com/adityaaravind/arbor/releases)**.
+
+**Linux**
 ```bash
-chmod +x Arbor-0.1.0-beta-x86_64.AppImage
-./Arbor-0.1.0-beta-x86_64.AppImage
-# Arch / no libfuse2?  APPIMAGE_EXTRACT_AND_RUN=1 ./Arbor-0.1.0-beta-x86_64.AppImage
+chmod +x Arbor-<version>-x86_64.AppImage && ./Arbor-<version>-x86_64.AppImage
+# Arch / no libfuse2?  APPIMAGE_EXTRACT_AND_RUN=1 ./Arbor-<version>-x86_64.AppImage
 ```
+**Windows:** run `Arbor-Setup-<version>-x64.exe`. The installer is unsigned, so SmartScreen may warn you: choose *More info → Run anyway*.
+**macOS:** open the `.dmg` for your chip (`arm64` for Apple Silicon, `x64` for Intel) and drag Arbor to Applications. The build isn't notarized yet, so on first launch right-click Arbor and choose *Open*.
+
+Verify downloads with the `SHA256SUMS-*.txt` file on each release. Windows and macOS builds come from GitHub Actions on every tag, starting with v0.3.
 
 ## Keyboard
+
+Every shortcut below can be changed or disabled in **Security Center → Shortcuts** (a top Zen request). Bindings need Ctrl or Alt (or an F-key), so typing is never hijacked, and conflicts are resolved by moving the key to the new command.
+
 
 | Keys | Action | Keys | Action |
 |---|---|---|---|
@@ -110,7 +119,7 @@ Put it at `/etc/arbor/policies.json` (system) or `~/.config/Arbor/policies.json`
 ```bash
 npm install
 npm start          # build + run
-npm test           # phishing-detector unit tests
+npm test           # phishing-detector + shortcut unit tests
 npm run typecheck
 npm run dist       # AppImage → release/
 ARBOR_SELFTEST=/tmp/arbor-shots npm start   # scripted UI run in a throwaway profile
@@ -119,7 +128,7 @@ scripts/composite.sh /tmp/arbor-shots        # stitch captured layers into full-
 
 ## Roadmap
 
-- **v0.2:** ~~split view~~ ✅, ~~Glance~~ ✅, editable shortcuts, saved trails, policy-managed extension allowlist
+- **v0.2:** ~~split view~~ ✅, ~~Glance~~ ✅, ~~editable shortcuts~~ ✅, saved trails, policy-managed extension allowlist
 - **v0.3:** Chrome extension loading, Windows and macOS builds, auto-update, saved-trail library
 - **Later:** end-to-end encrypted sync, shareable trails
 

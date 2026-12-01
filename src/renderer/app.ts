@@ -1,4 +1,5 @@
 import { TrailGraph, timeAgo, type GNodeIn, type GEdgeIn } from './graph';
+import { accelFrom, formatAccel } from '../shared/accel';
 
 // ───────────────────────────── bridge types ─────────────────────────────
 interface Space { id: string; name: string; color: string; icon: string }
@@ -385,6 +386,7 @@ function showOverlay(name: NonNullable<typeof overlay>) {
 function closeOverlay() {
   for (const id of ['palette', 'graph', 'security', 'dialog']) $(`#${id}`).classList.add('hidden');
   graph?.stop();
+  stopRecording?.();
   overlay = null;
   api.call('setOverlay', false);
   renderSplitter();
@@ -392,23 +394,25 @@ function closeOverlay() {
 
 // Command palette
 type PItem = { label: string; sub?: string; fav?: string; run: () => void };
+// [label, command id (for the live shortcut hint; '' if none), action]
 const COMMANDS: [string, string, () => void][] = [
-  ['New tab', 'Ctrl+T', () => { api.call('newTab'); focusUrl(); }],
-  ['Open Trail Graph', 'Ctrl+Shift+G', () => openGraph()],
-  ['Open Security Center', 'Ctrl+Shift+S', () => openSecurity('site')],
+  ['New tab', 'newTab', () => { api.call('newTab'); focusUrl(); }],
+  ['Open Trail Graph', 'graph', () => openGraph()],
+  ['Open Security Center', 'security', () => openSecurity('site')],
   ['Check a password for breaches', '', () => openSecurity('breach')],
   ['Review site permissions', '', () => openSecurity('permissions')],
-  ['Toggle compact mode', 'Ctrl+\\', () => api.call('toggleCompact')],
-  ['Split view with next tab / exit split', 'Ctrl+Shift+E', () => { if (S.split) api.call('unsplit'); else { const ts = S.tabs.filter(x => x.spaceId === S.activeSpaceId); const i = ts.findIndex(x => x.id === S.activeTabId); const o = ts[i + 1] ?? ts[i - 1]; if (o) api.call('splitWith', o.id); } }],
+  ['Toggle compact mode', 'compact', () => api.call('toggleCompact')],
+  ['Split view with next tab / exit split', 'split', () => { if (S.split) api.call('unsplit'); else { const ts = S.tabs.filter(x => x.spaceId === S.activeSpaceId); const i = ts.findIndex(x => x.id === S.activeTabId); const o = ts[i + 1] ?? ts[i - 1]; if (o) api.call('splitWith', o.id); } }],
   ['New space', '', () => spaceDialog()],
   ['Export spaces', '', () => api.call('exportSpaces')],
   ['Import spaces', '', () => api.call('importSpaces')],
   ['Export security report', '', () => api.call('exportReport')],
-  ['Find in page', 'Ctrl+F', () => openFind()],
+  ['Find in page', 'find', () => openFind()],
 ];
+const hintFor = (id: string) => (id && id in keymapCache ? formatAccel(keymapCache[id]!) : '');
 let pItems: PItem[] = []; let pSel = 0;
 const pInput = $<HTMLInputElement>('#palette-input');
-function openPalette() { showOverlay('palette'); pInput.value = ''; void updatePalette(); pInput.focus(); }
+function openPalette() { showOverlay('palette'); pInput.value = ''; void refreshKeymap().then(updatePalette); pInput.focus(); }
 $('#palette').addEventListener('mousedown', e => { if (e.target === e.currentTarget) closeOverlay(); });
 pInput.oninput = () => void updatePalette();
 pInput.onkeydown = e => {
@@ -423,7 +427,7 @@ async function updatePalette() {
   if (q) items.push({ group: 'Go', label: `${/\s/.test(q) || !q.includes('.') ? 'Search for' : 'Open'} “${q}”`, run: () => api.call('newTab', q) });
   for (const t of r.tabs) items.push({ group: 'Open tabs', label: t.title, sub: t.url, fav: t.favicon, run: () => api.call('activateTab', t.id) });
   for (const h of r.history.filter(h => !r.tabs.some(t => t.url === h.url))) items.push({ group: 'From your trail', label: h.title, sub: h.url, fav: h.favicon, run: () => api.call('openUrl', h.url) });
-  for (const [label, key, run] of COMMANDS) if (!q || label.toLowerCase().includes(q.toLowerCase())) items.push({ group: 'Commands', label, sub: key, run });
+  for (const [label, id, run] of COMMANDS) if (!q || label.toLowerCase().includes(q.toLowerCase())) items.push({ group: 'Commands', label, sub: hintFor(id), run });
   pItems = items; pSel = 0; drawPalette(items);
 }
 function drawPalette(items = pItems as (PItem & { group?: string })[]) {
@@ -470,7 +474,7 @@ $<HTMLInputElement>('#graph-search').oninput = e => graph?.setQuery((e.target as
 $('#graph-close').onclick = closeOverlay;
 
 // ───────────────────────────── Security Center ─────────────────────────────
-type Sec = 'site' | 'protection' | 'permissions' | 'breach' | 'data';
+type Sec = 'site' | 'protection' | 'permissions' | 'breach' | 'data' | 'shortcuts';
 let secTab: Sec = 'site';
 interface Report {
   url: string; host: string; https: boolean; grade: string; score: number; notes: string[]; risk?: Risk;
@@ -479,7 +483,9 @@ interface Report {
   totalBlocked: number; policy: { organization?: string; sources: string[]; keys: string[] };
 }
 function openSecurity(tab: Sec) {
+  stopRecording?.();
   secTab = tab;
+  shortcutNote = null;
   document.querySelectorAll<HTMLButtonElement>('#sec-tabs button').forEach(b => b.classList.toggle('on', b.dataset.sec === tab));
   showOverlay('security');
   void renderSecurity();
@@ -490,6 +496,7 @@ $('#sec-close').onclick = closeOverlay;
 async function renderSecurity() {
   const body = $('#sec-body');
   if (secTab === 'breach') { if (!body.querySelector('#pw')) renderBreach(body); return; }
+  if (secTab === 'shortcuts') { await renderShortcuts(body); return; }
   const r = await api.call<Report>('securityReport');
   const managed = S.organization ? `<div class="managed">Some settings are managed by ${esc(S.organization)}</div>` : S.locked.length ? '<div class="managed">Some settings are managed by your organization</div>' : '';
   if (secTab === 'site') {
@@ -561,6 +568,67 @@ async function renderSecurity() {
     body.querySelector<HTMLButtonElement>('#imp')!.onclick = () => api.call('importSpaces');
     body.querySelector<HTMLButtonElement>('#clear-trail')!.onclick = () => { if (confirm('Clear your entire trail graph?')) api.call('clearTrail'); };
   }
+}
+
+// ───────────────────────────── keyboard shortcuts ─────────────────────────────
+interface KeyRow { id: string; label: string; accel: string | null; default: string | null; isDefault: boolean }
+let shortcutNote: { err?: boolean; text: string } | null = null;
+let stopRecording: (() => void) | null = null;
+let recordingId: string | null = null;
+let keymapCache: Record<string, string | null> = {};
+
+async function refreshKeymap(): Promise<void> {
+  try { const rows = await api.call<KeyRow[]>('getKeymap'); keymapCache = Object.fromEntries(rows.map(r => [r.id, r.accel])); } catch { /* keep previous */ }
+}
+
+async function renderShortcuts(body: HTMLElement) {
+  const rows = await api.call<KeyRow[]>('getKeymap');
+  body.innerHTML = `<div class="sec-grid"><div class="card">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px"><h3>Keyboard shortcuts</h3><button class="btn" id="sc-reset-all">Reset all</button></div>
+    <p class="muted">Click Change, then press the new keys. Backspace disables a shortcut, Esc cancels.</p>
+    ${shortcutNote ? `<div class="${shortcutNote.err ? 'err' : 'muted'}">${esc(shortcutNote.text)}</div>` : ''}
+    ${rows.map(r => `<div class="kv"><span>${esc(r.label)}</span><span style="display:flex;gap:6px;align-items:center">
+      <kbd class="${r.isDefault ? '' : 'modified'}" data-kbd="${esc(r.id)}">${recordingId === r.id ? 'Press keys…' : esc(formatAccel(r.accel))}</kbd>
+      <button class="btn" data-sc-change="${esc(r.id)}">Change</button>
+      <button class="btn" data-sc-disable="${esc(r.id)}" ${r.accel === null ? 'disabled' : ''}>Disable</button>
+      ${r.isDefault ? '' : `<button class="btn" data-sc-reset="${esc(r.id)}">Reset</button>`}
+    </span></div>`).join('')}
+  </div></div>`;
+  body.querySelector<HTMLButtonElement>('#sc-reset-all')!.onclick = async () => { await api.call('resetShortcuts'); shortcutNote = null; void renderSecurity(); };
+  body.querySelectorAll<HTMLButtonElement>('[data-sc-change]').forEach(b => b.onclick = () => startRecording(b.dataset.scChange!));
+  body.querySelectorAll<HTMLButtonElement>('[data-sc-disable]').forEach(b => b.onclick = () => void applyShortcut(b.dataset.scDisable!, null));
+  body.querySelectorAll<HTMLButtonElement>('[data-sc-reset]').forEach(b => b.onclick = async () => { await api.call('resetShortcuts', b.dataset.scReset); shortcutNote = null; void renderSecurity(); });
+}
+
+function startRecording(id: string) {
+  stopRecording?.();
+  recordingId = id;
+  const kbdEl = document.querySelector<HTMLElement>(`[data-kbd="${id}"]`);
+  if (kbdEl) kbdEl.textContent = 'Press keys…';
+  void api.call('setRecording', true);
+  const onKey = (e: KeyboardEvent) => {
+    e.preventDefault(); e.stopPropagation();   // capture phase: keeps Escape from also closing the overlay
+    if (e.key === 'Escape') { finish(); shortcutNote = null; void renderSecurity(); return; }
+    const accel = accelFrom({ code: e.code, key: e.key, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey, meta: e.metaKey });
+    if (!accel) return;   // a lone modifier: keep waiting for the real key
+    const bare = !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey;
+    finish();
+    void applyShortcut(id, bare && (e.key === 'Backspace' || e.key === 'Delete') ? null : accel);
+  };
+  const finish = () => {
+    window.removeEventListener('keydown', onKey, true);
+    stopRecording = null;
+    recordingId = null;
+    void api.call('setRecording', false);
+  };
+  window.addEventListener('keydown', onKey, true);
+  stopRecording = finish;
+}
+
+async function applyShortcut(id: string, accel: string | null) {
+  const r = await api.call<{ error?: string; stolenFrom?: string }>('setShortcut', id, accel);
+  shortcutNote = r.error ? { err: true, text: r.error } : r.stolenFrom ? { text: `Removed from “${r.stolenFrom}”` } : null;
+  void renderSecurity();
 }
 
 function renderBreach(body: HTMLElement) {
