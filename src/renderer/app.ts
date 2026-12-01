@@ -1,0 +1,554 @@
+import { TrailGraph, timeAgo, type GNodeIn, type GEdgeIn } from './graph';
+
+// ───────────────────────────── bridge types ─────────────────────────────
+interface Space { id: string; name: string; color: string; icon: string }
+interface Risk { level: 'safe' | 'caution' | 'danger'; reasons: string[]; displayHost: string; imitates?: string }
+interface TabInfo {
+  id: number; spaceId: string; title: string; url: string; favicon?: string; pinned: boolean; loading: boolean;
+  audible: boolean; muted: boolean; sleeping: boolean; canGoBack: boolean; canGoForward: boolean; risk?: Risk; blocked: number;
+  warning?: { kind: 'https-failed'; httpUrl: string } | { kind: 'danger'; url: string; risk: Risk };
+}
+interface State {
+  spaces: Space[]; activeSpaceId: string; activeTabId?: number; tabs: TabInfo[];
+  settings: { httpsOnly: boolean; blockTrackers: boolean; phishingProtection: boolean; searchEngine: string; compact: boolean; siteAllowlist: string[]; httpsExceptions: string[] };
+  locked: string[]; organization?: string; shield: { ready: boolean; total: number }; maximized: boolean; platform: string;
+}
+interface PermissionPrompt { id: number; origin: string; permission: string; detail: string }
+declare global {
+  interface Window { arbor: { call<T = unknown>(method: string, ...args: unknown[]): Promise<T>; on(event: string, cb: (...a: any[]) => void): void } }
+}
+const api = window.arbor;
+const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
+
+// ───────────────────────────── icons ─────────────────────────────
+const P: Record<string, string> = {
+  back: '<path d="M15 18l-6-6 6-6"/>', forward: '<path d="M9 18l6-6-6-6"/>',
+  reload: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>', stop: '<path d="M18 6L6 18M6 6l12 12"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>', x: '<path d="M18 6L6 18M6 6l12 12"/>',
+  graph: '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="8" r="2.5"/><circle cx="9" cy="18" r="2.5"/><path d="M8 7.5l7.6 1M7 8.3l1.6 7.4M16.5 10l-5.8 6.3"/>',
+  shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+  shieldOk: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/>',
+  lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  unlock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.5-2"/>',
+  alert: '<path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>',
+  leaf: '<path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.5 19 2c1 2 2 4.2 2 8 0 5.5-4.8 10-10 10z"/><path d="M2 21c0-3 1.9-5.4 5.1-6"/>',
+  command: '<path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 0 0 0-6z"/>',
+  sidebar: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/>',
+  speaker: '<path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/>', muted: '<path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M22 9l-6 6M16 9l6 6"/>',
+  tree: '<path d="M12 22v-7"/><path d="M12 15l-4-4M12 13l4-4"/><circle cx="12" cy="6" r="4"/>',
+};
+const icon = (n: string) => `<svg viewBox="0 0 24 24">${P[n]}</svg>`;
+const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+
+// ───────────────────────────── state ─────────────────────────────
+let S: State;
+let permQueue: PermissionPrompt[] = [];
+let find: { open: boolean; text: string; active: number; matches: number } = { open: false, text: '', active: 0, matches: 0 };
+let overlay: 'palette' | 'graph' | 'security' | 'dialog' | null = null;
+let lastInset = -1;
+const NEWTAB = 'arbor://pages/newtab.html';
+
+const activeTab = () => S?.tabs.find(t => t.id === S.activeTabId);
+const spaceColor = (id: string) => S.spaces.find(s => s.id === id)?.color ?? '#888';
+
+// ───────────────────────────── static wiring ─────────────────────────────
+$('#back').innerHTML = icon('back');
+$('#forward').innerHTML = icon('forward');
+$('#reload').innerHTML = icon('reload');
+$('#newtab .ic').innerHTML = icon('plus');
+$('#open-graph').innerHTML = icon('graph');
+$('#open-security').insertAdjacentHTML('afterbegin', icon('shieldOk'));
+$('#open-palette').innerHTML = icon('command');
+$('#toggle-compact').innerHTML = icon('sidebar');
+$('.logo').innerHTML = icon('tree');
+$('.shield-logo').innerHTML = icon('shield');
+
+document.querySelectorAll<HTMLButtonElement>('[data-win]').forEach(b => b.onclick = () => api.call(b.dataset.win!));
+$('#back').onclick = () => api.call('back');
+$('#forward').onclick = () => api.call('forward');
+$('#reload').onclick = () => api.call(activeTab()?.loading ? 'stop' : 'reload');
+$('#newtab').onclick = () => { api.call('newTab'); focusUrl(); };
+$('#open-graph').onclick = () => openGraph();
+$('#open-security').onclick = () => openSecurity('site');
+$('#siteshield').onclick = () => openSecurity('site');
+$('#open-palette').onclick = () => openPalette();
+$('#toggle-compact').onclick = () => api.call('toggleCompact');
+$('.topbar').addEventListener('dblclick', e => { if (e.target === e.currentTarget) api.call('maximize'); });
+
+// Compact mode: hovering the left edge peeks the sidebar.
+$('#edge').addEventListener('mouseenter', () => { document.body.classList.add('peek'); api.call('setPeek', true); });
+$('#sidebar').addEventListener('mouseleave', () => {
+  if (!document.body.classList.contains('peek') || overlay || document.activeElement === urlInput) return;
+  document.body.classList.remove('peek'); api.call('setPeek', false);
+});
+
+// URL bar
+const urlInput = $<HTMLInputElement>('#url');
+function focusUrl() { urlInput.focus(); urlInput.select(); }
+function displayUrl(u?: string) {
+  if (!u || u.startsWith(NEWTAB)) return '';
+  if (u.startsWith('arbor://pages/warning')) return `⚠ ${new URL(u).searchParams.get('host') ?? ''}`;
+  try { const x = new URL(u); return x.protocol.startsWith('http') ? x.host.replace(/^www\./, '') + (x.pathname !== '/' ? x.pathname : '') : u; } catch { return u; }
+}
+urlInput.addEventListener('focus', () => { const t = activeTab(); urlInput.value = t && !t.url.startsWith(NEWTAB) ? t.url : ''; urlInput.select(); });
+urlInput.addEventListener('blur', () => { urlInput.value = displayUrl(activeTab()?.url); });
+urlInput.addEventListener('keydown', e => { if (e.key === 'Escape') { urlInput.blur(); api.call('focusPage'); } });
+$<HTMLFormElement>('#urlform').onsubmit = e => {
+  e.preventDefault();
+  const v = urlInput.value.trim();
+  if (!v) return;
+  api.call('navigate', v);
+  urlInput.blur();
+};
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && overlay) { e.preventDefault(); closeOverlay(); }
+});
+
+// ───────────────────────────── render ─────────────────────────────
+api.on('state', (s: State) => { S = s; render(); });
+api.on('command', (c: string) => {
+  if (c === 'focus-url') { if (S.settings.compact) peek(); focusUrl(); }
+  else if (c === 'palette') openPalette();
+  else if (c === 'graph') overlay === 'graph' ? closeOverlay() : openGraph();
+  else if (c === 'security') overlay === 'security' ? closeOverlay() : openSecurity('site');
+  else if (c === 'find') openFind();
+});
+api.on('permission', (p: PermissionPrompt) => { permQueue.push(p); renderBanners(); });
+api.on('find', (r: { active: number; matches: number }) => { find.active = r.active; find.matches = r.matches; renderBanners(); });
+void api.call<State>('getState').then(s => { S = s; render(); });
+
+function peek() { document.body.classList.add('peek'); api.call('setPeek', true); }
+
+function render() {
+  const space = S.spaces.find(s => s.id === S.activeSpaceId);
+  document.documentElement.style.setProperty('--space', space?.color ?? '#6fbf73');
+  document.body.classList.toggle('compact', S.settings.compact);
+  if (!S.settings.compact) document.body.classList.remove('peek');
+
+  const t = activeTab();
+  $<HTMLButtonElement>('#back').disabled = !t?.canGoBack;
+  $<HTMLButtonElement>('#forward').disabled = !t?.canGoForward;
+  $('#reload').innerHTML = icon(t?.loading ? 'stop' : 'reload');
+  if (document.activeElement !== urlInput) urlInput.value = displayUrl(t?.url);
+
+  // Site indicator
+  const ind = $('#siteshield');
+  let cls = 'internal', ic = 'leaf', tip = 'Arbor page';
+  if (t && /^https?:/.test(t.url)) {
+    if (t.risk?.level === 'danger') { cls = 'danger'; ic = 'alert'; tip = 'Dangerous site'; }
+    else if (!t.url.startsWith('https:')) { cls = 'insecure'; ic = 'unlock'; tip = 'Not secure (HTTP)'; }
+    else if (t.risk?.level === 'caution') { cls = 'caution'; ic = 'alert'; tip = 'Be careful on this site'; }
+    else { cls = ''; ic = 'lock'; tip = `Secure · ${t.blocked} trackers blocked`; }
+  }
+  ind.className = `site-ind ${cls}`; ind.innerHTML = icon(ic); ind.title = tip;
+
+  const tabs = S.tabs.filter(x => x.spaceId === S.activeSpaceId);
+  renderPinned(tabs.filter(x => x.pinned));
+  renderTabs(tabs.filter(x => !x.pinned));
+  renderSpaces();
+  const cnt = S.shield.total;
+  $('#shieldcount').textContent = cnt ? (cnt > 999 ? `${Math.floor(cnt / 1000)}k` : String(cnt)) : '';
+  $('#open-security').title = `Security Center (Ctrl+Shift+S)\n${S.shield.ready ? `${cnt} trackers blocked this session` : 'Loading blocklists…'}`;
+  renderBanners();
+  if (overlay === 'security') void renderSecurity();
+}
+
+function favEl(t: TabInfo): HTMLElement {
+  if (t.loading) { const s = document.createElement('span'); s.className = 'spin'; return s; }
+  if (t.favicon) {
+    const img = document.createElement('img'); img.className = 'fav'; img.src = t.favicon;
+    img.onerror = () => img.replaceWith(letterFav(t)); return img;
+  }
+  return letterFav(t);
+}
+function letterFav(t: TabInfo): HTMLElement {
+  const s = document.createElement('span'); s.className = 'fav';
+  let h = ''; try { h = new URL(t.url).hostname.replace(/^www\./, ''); } catch { /* */ }
+  s.textContent = t.url.startsWith(NEWTAB) ? '✦' : (h[0] ?? '•').toUpperCase();
+  s.style.background = t.url.startsWith(NEWTAB) ? 'var(--bg3)' : `hsl(${[...h].reduce((a, c) => a + c.charCodeAt(0), 0) % 360} 45% 40%)`;
+  return s;
+}
+
+function renderPinned(pins: TabInfo[]) {
+  const root = $('#pinned');
+  root.replaceChildren(...pins.map(t => {
+    const b = document.createElement('button');
+    b.className = `pin${t.id === S.activeTabId ? ' active' : ''}`;
+    b.title = t.title;
+    b.append(favEl(t));
+    b.onclick = () => api.call('activateTab', t.id);
+    b.onauxclick = e => { if (e.button === 1) api.call('togglePin', t.id); };
+    b.oncontextmenu = e => { e.preventDefault(); tabMenu(t, e); };
+    return b;
+  }));
+}
+
+let dragId: number | null = null;
+function renderTabs(tabs: TabInfo[]) {
+  const root = $('#tabs');
+  root.replaceChildren(...tabs.map(t => {
+    const el = document.createElement('div');
+    el.className = `tab${t.id === S.activeTabId ? ' active' : ''}${t.sleeping ? ' sleeping' : ''}`;
+    el.draggable = true;
+    el.title = `${t.title}\n${t.url}${t.sleeping ? '\n(sleeping, will reload when opened)' : ''}`;
+    el.append(favEl(t));
+    const title = document.createElement('span'); title.className = 'title'; title.textContent = t.title;
+    el.append(title);
+    if (t.risk?.level === 'danger') { const d = document.createElement('span'); d.className = 'riskdot'; el.append(d); }
+    if (t.audible || t.muted) {
+      const snd = document.createElement('button'); snd.className = 'snd'; snd.innerHTML = icon(t.muted ? 'muted' : 'speaker');
+      snd.onclick = e => { e.stopPropagation(); api.call('toggleMute', t.id); };
+      el.append(snd);
+    }
+    const x = document.createElement('button'); x.className = 'x'; x.innerHTML = icon('x'); x.title = 'Close (Ctrl+W)';
+    x.onclick = e => { e.stopPropagation(); api.call('closeTab', t.id); };
+    el.append(x);
+    el.onclick = () => api.call('activateTab', t.id);
+    el.onauxclick = e => { if (e.button === 1) api.call('closeTab', t.id); };
+    el.oncontextmenu = e => { e.preventDefault(); tabMenu(t, e); };
+    el.ondragstart = e => { dragId = t.id; el.classList.add('dragging'); e.dataTransfer!.effectAllowed = 'move'; };
+    el.ondragend = () => { dragId = null; el.classList.remove('dragging'); };
+    el.ondragover = e => { if (dragId !== null && dragId !== t.id) { e.preventDefault(); el.classList.add('dropbefore'); } };
+    el.ondragleave = () => el.classList.remove('dropbefore');
+    el.ondrop = e => { e.preventDefault(); el.classList.remove('dropbefore'); if (dragId !== null) api.call('moveTab', dragId, t.id); };
+    return el;
+  }));
+  root.ondragover = e => { if (dragId !== null && e.target === root) e.preventDefault(); };
+  root.ondrop = e => { if (dragId !== null && e.target === root) api.call('moveTab', dragId, null); };
+}
+
+function renderSpaces() {
+  const root = $('#spaces');
+  const items = S.spaces.map((s, i) => {
+    const b = document.createElement('button');
+    b.className = `space${s.id === S.activeSpaceId ? ' on' : ''}`;
+    b.style.setProperty('--c', s.color);
+    b.textContent = s.icon;
+    b.title = `${s.name}  (Ctrl+Alt+${i + 1})\nRight-click to edit · drop a tab here to move it`;
+    b.onclick = () => api.call('switchSpace', s.id);
+    b.oncontextmenu = e => { e.preventDefault(); spaceDialog(s); };
+    b.ondragover = e => { if (dragId !== null) { e.preventDefault(); b.classList.add('drop'); } };
+    b.ondragleave = () => b.classList.remove('drop');
+    b.ondrop = e => { e.preventDefault(); b.classList.remove('drop'); if (dragId !== null) api.call('moveTabToSpace', dragId, s.id); };
+    return b;
+  });
+  const add = document.createElement('button');
+  add.className = 'space add'; add.textContent = '+'; add.title = 'New space';
+  add.onclick = () => spaceDialog();
+  root.replaceChildren(...items, add);
+}
+
+// Tab context menu (HTML, lives inside the sidebar so it is never covered by the page)
+let menuEl: HTMLDivElement | null = null;
+function tabMenu(t: TabInfo, e: MouseEvent) {
+  menuEl?.remove();
+  const m = document.createElement('div');
+  m.className = 'modal'; m.style.cssText = `position:fixed;z-index:9;width:220px;padding:4px;left:${Math.min(e.clientX, 40)}px;top:${Math.min(e.clientY, innerHeight - 260)}px`;
+  const item = (label: string, fn: () => void) => {
+    const b = document.createElement('button'); b.className = 'row'; b.textContent = label;
+    b.onclick = () => { m.remove(); fn(); }; m.append(b);
+  };
+  item(t.pinned ? 'Unpin tab' : 'Pin tab', () => api.call('togglePin', t.id));
+  item(t.muted ? 'Unmute' : 'Mute', () => api.call('toggleMute', t.id));
+  if (!t.sleeping && t.id !== S.activeTabId) item('Put tab to sleep', () => api.call('sleepTab', t.id));
+  item('Copy link', () => navigator.clipboard.writeText(t.url));
+  for (const s of S.spaces) if (s.id !== t.spaceId) item(`Move to ${s.icon} ${s.name}`, () => api.call('moveTabToSpace', t.id, s.id));
+  item('Close tab', () => api.call('closeTab', t.id));
+  document.body.append(m);
+  menuEl = m;
+  setTimeout(() => document.addEventListener('click', () => m.remove(), { once: true }));
+}
+
+// ───────────────────────────── banners (find, permissions, warnings) ─────────────────────────────
+function renderBanners() {
+  const root = $('#banners');
+  const nodes: HTMLElement[] = [];
+  const t = activeTab();
+  const mk = (cls: string, html: string, buttons: [string, string, () => void][]) => {
+    const b = document.createElement('div'); b.className = `banner ${cls}`;
+    b.innerHTML = `<span class="msg">${html}</span>`;
+    for (const [label, bc, fn] of buttons) { const x = document.createElement('button'); x.className = `btn ${bc}`; x.textContent = label; x.onclick = fn; b.append(x); }
+    nodes.push(b); return b;
+  };
+  if (t?.warning?.kind === 'danger') {
+    const r = t.warning.risk;
+    mk('danger', `${icon('alert')} <b>Arbor blocked a likely phishing site:</b> ${esc(r.displayHost)}${r.imitates ? ` imitates <b>${esc(r.imitates)}</b>` : ''}`,
+      [['Go back to safety', 'primary', () => api.call('goBackFromWarning')], ['Proceed anyway', '', () => api.call('proceedAnyway')]]);
+  }
+  if (t?.warning?.kind === 'https-failed') {
+    let host = ''; try { host = new URL(t.warning.httpUrl).host; } catch { /* */ }
+    mk('warn', `<b>${esc(host)}</b> doesn't support a secure connection. Anything you send could be seen by others on your network.`,
+      [['Continue on HTTP', '', () => api.call('continueHttp')]]);
+  }
+  const p = permQueue[0];
+  if (p) {
+    const b = mk('', `<b>${esc(p.origin.replace(/^https?:\/\//, ''))}</b> wants to ${esc(p.detail)}. <label class="check" style="display:inline-flex;margin-left:8px"><input type="checkbox" id="perm-remember" checked> Remember</label>`, [
+      ['Block', '', () => answer(false)], ['Allow', 'primary', () => answer(true)]]);
+    const answer = (allow: boolean) => {
+      const remember = b.querySelector<HTMLInputElement>('#perm-remember')!.checked;
+      api.call('permissionRespond', p.id, allow, remember);
+      permQueue.shift(); renderBanners();
+    };
+  }
+  if (find.open) {
+    const b = document.createElement('div'); b.className = 'banner';
+    b.innerHTML = `<input class="find" id="find-input" placeholder="Find in page" spellcheck="false"><span class="muted">${find.text ? `${find.active}/${find.matches}` : ''}</span><span style="flex:1"></span>`;
+    const prev = document.createElement('button'); prev.className = 'icon'; prev.innerHTML = icon('back'); prev.onclick = () => api.call('find', find.text, false, true);
+    const next = document.createElement('button'); next.className = 'icon'; next.innerHTML = icon('forward'); next.onclick = () => api.call('find', find.text, true, true);
+    const close = document.createElement('button'); close.className = 'icon'; close.innerHTML = icon('x'); close.onclick = closeFind;
+    b.append(prev, next, close);
+    const old = document.getElementById('find-input') as HTMLInputElement | null;
+    const hadFocus = document.activeElement === old;
+    const inp = b.querySelector<HTMLInputElement>('#find-input')!;
+    inp.value = find.text;
+    inp.oninput = () => { find.text = inp.value; api.call('find', find.text, true, false); };
+    inp.onkeydown = e => { if (e.key === 'Enter') api.call('find', find.text, !e.shiftKey, true); if (e.key === 'Escape') closeFind(); };
+    nodes.push(b);
+    root.replaceChildren(...nodes);
+    if (hadFocus || !old) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+  } else root.replaceChildren(...nodes);
+  const h = nodes.length ? root.getBoundingClientRect().height + 6 : 0;
+  if (h !== lastInset) { lastInset = h; api.call('setTopInset', h); }
+}
+function openFind() { find.open = true; renderBanners(); document.getElementById('find-input')?.focus(); }
+function closeFind() { find = { open: false, text: '', active: 0, matches: 0 }; api.call('stopFind'); renderBanners(); api.call('focusPage'); }
+
+// ───────────────────────────── overlays ─────────────────────────────
+function showOverlay(name: NonNullable<typeof overlay>) {
+  for (const id of ['palette', 'graph', 'security', 'dialog']) $(`#${id}`).classList.toggle('hidden', id !== name);
+  if (overlay !== name) api.call('setOverlay', true);
+  overlay = name;
+}
+function closeOverlay() {
+  for (const id of ['palette', 'graph', 'security', 'dialog']) $(`#${id}`).classList.add('hidden');
+  graph?.stop();
+  overlay = null;
+  api.call('setOverlay', false);
+}
+
+// Command palette
+type PItem = { label: string; sub?: string; fav?: string; run: () => void };
+const COMMANDS: [string, string, () => void][] = [
+  ['New tab', 'Ctrl+T', () => { api.call('newTab'); focusUrl(); }],
+  ['Open Trail Graph', 'Ctrl+Shift+G', () => openGraph()],
+  ['Open Security Center', 'Ctrl+Shift+S', () => openSecurity('site')],
+  ['Check a password for breaches', '', () => openSecurity('breach')],
+  ['Review site permissions', '', () => openSecurity('permissions')],
+  ['Toggle compact mode', 'Ctrl+\\', () => api.call('toggleCompact')],
+  ['New space', '', () => spaceDialog()],
+  ['Export spaces', '', () => api.call('exportSpaces')],
+  ['Import spaces', '', () => api.call('importSpaces')],
+  ['Export security report', '', () => api.call('exportReport')],
+  ['Find in page', 'Ctrl+F', () => openFind()],
+];
+let pItems: PItem[] = []; let pSel = 0;
+const pInput = $<HTMLInputElement>('#palette-input');
+function openPalette() { showOverlay('palette'); pInput.value = ''; void updatePalette(); pInput.focus(); }
+$('#palette').addEventListener('mousedown', e => { if (e.target === e.currentTarget) closeOverlay(); });
+pInput.oninput = () => void updatePalette();
+pInput.onkeydown = e => {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); pSel = (pSel + (e.key === 'ArrowDown' ? 1 : -1) + pItems.length) % pItems.length; drawPalette(); }
+  if (e.key === 'Enter') { e.preventDefault(); runP(pItems[pSel]); }
+};
+function runP(it?: PItem) { if (!it) return; closeOverlay(); it.run(); }
+async function updatePalette() {
+  const q = pInput.value.trim();
+  const r = await api.call<{ tabs: { id: number; title: string; url: string; favicon?: string; spaceId: string }[]; history: GNodeIn[] }>('palette', q);
+  const items: (PItem & { group: string })[] = [];
+  if (q) items.push({ group: 'Go', label: `${/\s/.test(q) || !q.includes('.') ? 'Search for' : 'Open'} “${q}”`, run: () => api.call('newTab', q) });
+  for (const t of r.tabs) items.push({ group: 'Open tabs', label: t.title, sub: t.url, fav: t.favicon, run: () => api.call('activateTab', t.id) });
+  for (const h of r.history.filter(h => !r.tabs.some(t => t.url === h.url))) items.push({ group: 'From your trail', label: h.title, sub: h.url, fav: h.favicon, run: () => api.call('openUrl', h.url) });
+  for (const [label, key, run] of COMMANDS) if (!q || label.toLowerCase().includes(q.toLowerCase())) items.push({ group: 'Commands', label, sub: key, run });
+  pItems = items; pSel = 0; drawPalette(items);
+}
+function drawPalette(items = pItems as (PItem & { group?: string })[]) {
+  const root = $('#palette-results');
+  root.replaceChildren();
+  let g = '';
+  items.forEach((it, i) => {
+    if (it.group && it.group !== g) { g = it.group; const h = document.createElement('div'); h.className = 'pr-group'; h.textContent = g; root.append(h); }
+    const row = document.createElement('div'); row.className = `pr${i === pSel ? ' sel' : ''}`;
+    row.innerHTML = `${it.fav ? `<img class="fav" src="${esc(it.fav)}">` : '<span class="fav">↵</span>'}<span class="t">${esc(it.label)}</span>${it.sub ? `<span class="u">${esc(it.sub)}</span>` : ''}`;
+    row.onmouseenter = () => { pSel = i; root.querySelectorAll('.pr').forEach((r, j) => r.classList.toggle('sel', j === i)); };
+    row.onclick = () => runP(it);
+    root.append(row);
+    if (i === pSel) row.scrollIntoView({ block: 'nearest' });
+  });
+}
+
+// Trail graph
+let graph: TrailGraph | undefined;
+let graphRange: 'session' | 'week' | 'all' = 'session';
+async function openGraph() {
+  showOverlay('graph');
+  graph ??= new TrailGraph($<HTMLCanvasElement>('#graph-canvas'), { colorFor: spaceColor, onOpen: url => { closeOverlay(); api.call('openUrl', url); } });
+  await loadGraph();
+  setTimeout(() => graph?.fit(), 900);
+}
+async function loadGraph() {
+  const d = await api.call<{ nodes: GNodeIn[]; edges: GEdgeIn[]; sessionStart: number; open: { id: number; url: string }[] }>('getTrail');
+  const since = graphRange === 'session' ? d.sessionStart : graphRange === 'week' ? Date.now() - 7 * 864e5 : 0;
+  const nodes = d.nodes.filter(n => n.last >= since).sort((a, b) => b.last - a.last).slice(0, 600);
+  const ids = new Set(nodes.map(n => n.id));
+  $('.graph-empty').classList.toggle('hidden', nodes.length > 0);
+  graph!.setData(nodes, d.edges.filter(e => ids.has(e.from) && ids.has(e.to)), {
+    hubs: $<HTMLInputElement>('#graph-hubs').checked, openUrls: new Set(d.open.map(o => o.url)), currentUrl: activeTab()?.url,
+  });
+}
+document.querySelectorAll<HTMLButtonElement>('#graph-range button').forEach(b => b.onclick = () => {
+  graphRange = b.dataset.range as typeof graphRange;
+  document.querySelectorAll('#graph-range button').forEach(x => x.classList.toggle('on', x === b));
+  void loadGraph();
+});
+$('#graph-hubs').onchange = () => void loadGraph();
+$<HTMLInputElement>('#graph-search').oninput = e => graph?.setQuery((e.target as HTMLInputElement).value);
+$('#graph-close').onclick = closeOverlay;
+
+// ───────────────────────────── Security Center ─────────────────────────────
+type Sec = 'site' | 'protection' | 'permissions' | 'breach' | 'data';
+let secTab: Sec = 'site';
+interface Report {
+  url: string; host: string; https: boolean; grade: string; score: number; notes: string[]; risk?: Risk;
+  blocked: { count: number; hosts: [string, number][] }; shieldOff: boolean; sitePermissions: Record<string, string>;
+  permissions: { decisions: Record<string, Record<string, 'allow' | 'deny'>>; log: { t: number; origin: string; permission: string; decision: string; by: string }[] };
+  totalBlocked: number; policy: { organization?: string; sources: string[]; keys: string[] };
+}
+function openSecurity(tab: Sec) {
+  secTab = tab;
+  document.querySelectorAll<HTMLButtonElement>('#sec-tabs button').forEach(b => b.classList.toggle('on', b.dataset.sec === tab));
+  showOverlay('security');
+  void renderSecurity();
+}
+document.querySelectorAll<HTMLButtonElement>('#sec-tabs button').forEach(b => b.onclick = () => openSecurity(b.dataset.sec as Sec));
+$('#sec-close').onclick = closeOverlay;
+
+async function renderSecurity() {
+  const body = $('#sec-body');
+  if (secTab === 'breach') { if (!body.querySelector('#pw')) renderBreach(body); return; }
+  const r = await api.call<Report>('securityReport');
+  const managed = S.organization ? `<div class="managed">Some settings are managed by ${esc(S.organization)}</div>` : S.locked.length ? '<div class="managed">Some settings are managed by your organization</div>' : '';
+  if (secTab === 'site') {
+    const web = /^https?:/.test(r.url);
+    body.innerHTML = `<div class="sec-grid">
+      <div class="card"><h3>Shield score</h3>
+        <div class="grade"><div class="g ${r.grade}">${r.grade}</div><div><div class="big">${web ? esc(r.risk?.displayHost ?? r.host) : 'Arbor page'}</div>
+        <div class="muted">${web ? (r.https ? 'Encrypted connection (HTTPS)' : 'Not encrypted (HTTP)') : ''}</div></div></div>
+        <ul class="notes">${r.notes.map(n => `<li>${esc(n)}</li>`).join('') || '<li>No issues found</li>'}</ul>
+      </div>
+      <div class="card"><h3>Trackers blocked on this page</h3><div class="big">${r.blocked.count}</div>
+        <div class="trackers">${r.blocked.hosts.slice(0, 30).map(([h, n]) => `<div class="kv"><span>${esc(h)}</span><span>${n}</span></div>`).join('') || '<p class="muted">None on this page.</p>'}</div>
+        ${web ? `<div class="kv"><span>Shield on this site</span><button class="toggle ${r.shieldOff ? '' : 'on'}" id="site-shield"></button></div>` : ''}
+      </div>
+      <div class="card"><h3>Site permissions</h3>
+        ${Object.entries(r.sitePermissions).map(([p, d]) => `<div class="kv"><span>${esc(p)}</span><span><span class="pill ${d}">${d}</span> <button class="btn" data-revoke="${esc(p)}">Reset</button></span></div>`).join('') || '<p class="muted">This site has not asked for any permissions.</p>'}
+      </div></div>`;
+    body.querySelector('#site-shield')?.addEventListener('click', async () => { await api.call('toggleSiteShield', r.host); setTimeout(renderSecurity, 300); });
+    body.querySelectorAll<HTMLButtonElement>('[data-revoke]').forEach(b => b.onclick = async () => { await api.call('revokePermission', new URL(r.url).origin, b.dataset.revoke); void renderSecurity(); });
+  } else if (secTab === 'protection') {
+    const tg = (key: string, label: string, desc: string) => {
+      const locked = S.locked.includes(key);
+      return `<div class="kv"><span><b style="color:var(--fg)">${label}</b><br><span class="muted">${desc}</span>${locked ? '<br><span class="managed">Managed by policy</span>' : ''}</span>
+        <button class="toggle ${(S.settings as unknown as Record<string, boolean>)[key] ? 'on' : ''} ${locked ? 'locked' : ''}" data-set="${key}"></button></div>`;
+    };
+    body.innerHTML = `${managed}<div class="sec-grid">
+      <div class="card"><h3>Protection</h3>
+        ${tg('blockTrackers', 'Block trackers & ads', 'Network-level blocking with EasyList/EasyPrivacy-class filter lists.')}
+        ${tg('httpsOnly', 'HTTPS-only mode', 'Upgrade every connection to HTTPS; warn before falling back.')}
+        ${tg('phishingProtection', 'Phishing & lookalike protection', 'On-device detection of typo-squats, homoglyphs and brand impersonation.')}
+      </div>
+      <div class="card"><h3>This session</h3><div class="big">${r.totalBlocked.toLocaleString()}</div><p>trackers and ads blocked</p>
+        <div class="kv"><span>Search engine</span><select id="engine" ${S.locked.includes('searchEngine') ? 'disabled' : ''}>${['duckduckgo', 'brave', 'startpage', 'google', 'bing'].map(e => `<option ${S.settings.searchEngine === e ? 'selected' : ''}>${e}</option>`).join('')}</select></div>
+        <div class="kv"><span>HTTP exceptions</span><span>${S.settings.httpsExceptions.length}</span></div>
+        <div class="kv"><span>Sites with shield off</span><span>${S.settings.siteAllowlist.length}</span></div>
+      </div>
+      <div class="card"><h3>For IT &amp; admins</h3>
+        <p>Arbor reads <code>/etc/arbor/policies.json</code> and <code>~/.config/Arbor/policies.json</code>. Updates never overwrite them.</p>
+        <div class="kv"><span>Active policy files</span><span>${r.policy.sources.length ? r.policy.sources.map(esc).join('<br>') : 'none'}</span></div>
+        <div class="kv"><span>Policy keys</span><span>${r.policy.keys.map(esc).join(', ') || '—'}</span></div>
+        <div class="actions"><button class="btn" id="export-report">Export security report</button><button class="btn" id="reset-settings">Reset to defaults</button></div>
+      </div></div>`;
+    body.querySelectorAll<HTMLButtonElement>('[data-set]').forEach(b => b.onclick = () => {
+      const k = b.dataset.set!; if (S.locked.includes(k)) return;
+      api.call('setSetting', k, !(S.settings as unknown as Record<string, boolean>)[k]);
+    });
+    body.querySelector<HTMLSelectElement>('#engine')!.onchange = e => api.call('setSetting', 'searchEngine', (e.target as HTMLSelectElement).value);
+    body.querySelector<HTMLButtonElement>('#export-report')!.onclick = () => api.call('exportReport');
+    body.querySelector<HTMLButtonElement>('#reset-settings')!.onclick = () => { if (confirm('Reset all Arbor settings to defaults? Tabs, spaces and your trail are kept.')) api.call('resetSettings'); };
+  } else if (secTab === 'permissions') {
+    const d = r.permissions.decisions;
+    body.innerHTML = `<div class="sec-grid">
+      <div class="card"><h3>Remembered decisions</h3>
+        ${Object.entries(d).flatMap(([o, ps]) => Object.entries(ps).map(([p, v]) => `<div class="kv"><span>${esc(o.replace(/^https?:\/\//, ''))} · ${esc(p)}</span><span><span class="pill ${v}">${v}</span> <button class="btn" data-o="${esc(o)}" data-p="${esc(p)}">Revoke</button></span></div>`)).join('') || '<p class="muted">No saved permissions yet.</p>'}
+      </div></div>
+      <div class="card" style="margin-top:14px"><h3>Audit log</h3>
+        <table class="log"><tr><th>When</th><th>Site</th><th>Permission</th><th>Decision</th><th>By</th></tr>
+        ${r.permissions.log.slice(0, 100).map(l => `<tr><td>${timeAgo(l.t)}</td><td>${esc(l.origin.replace(/^https?:\/\//, ''))}</td><td>${esc(l.permission)}</td><td><span class="pill ${l.decision}">${l.decision}</span></td><td class="muted">${l.by}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Nothing yet.</td></tr>'}</table>
+      </div>`;
+    body.querySelectorAll<HTMLButtonElement>('[data-o]').forEach(b => b.onclick = async () => { await api.call('revokePermission', b.dataset.o, b.dataset.p); void renderSecurity(); });
+  } else if (secTab === 'data') {
+    body.innerHTML = `<div class="sec-grid">
+      <div class="card"><h3>Spaces are isolated</h3><p>Each space has its own cookies, logins and storage, so your Work accounts never see your Personal browsing.</p>
+        ${S.spaces.map(s => `<div class="kv"><span>${s.icon} ${esc(s.name)}</span><span class="muted">${S.tabs.filter(t => t.spaceId === s.id).length} tabs</span></div>`).join('')}
+        <div class="actions"><button class="btn" id="exp">Export spaces</button><button class="btn" id="imp">Import spaces</button></div></div>
+      <div class="card"><h3>Trail graph data</h3><p>Your trail is stored only on this device.</p>
+        <div class="actions"><button class="btn danger" id="clear-trail">Clear trail history</button></div></div></div>`;
+    body.querySelector<HTMLButtonElement>('#exp')!.onclick = () => api.call('exportSpaces');
+    body.querySelector<HTMLButtonElement>('#imp')!.onclick = () => api.call('importSpaces');
+    body.querySelector<HTMLButtonElement>('#clear-trail')!.onclick = () => { if (confirm('Clear your entire trail graph?')) api.call('clearTrail'); };
+  }
+}
+
+function renderBreach(body: HTMLElement) {
+  body.innerHTML = `<div class="sec-grid"><div class="card"><h3>Has this password been leaked?</h3>
+    <p>Arbor hashes your password on this device and sends only the first 5 characters of the hash to <i>Have I Been Pwned</i> (k-anonymity). Your password never leaves your computer.</p>
+    <input type="password" id="pw" placeholder="Enter a password to check" autocomplete="off">
+    <div class="actions"><button class="btn primary" id="pw-go">Check</button></div>
+    <div id="pw-result" aria-live="polite"></div></div></div>`;
+  const pw = body.querySelector<HTMLInputElement>('#pw')!;
+  const out = body.querySelector<HTMLDivElement>('#pw-result')!;
+  const go = async () => {
+    if (!pw.value) return;
+    out.className = 'muted'; out.textContent = 'Checking…';
+    try {
+      const n = await api.call<number>('breachCheck', pw.value);
+      out.className = `result ${n ? 'bad' : 'good'}`;
+      out.textContent = n ? `Found in ${n.toLocaleString()} known breaches. Change it everywhere you use it.` : 'Not found in any known breach. 👍';
+    } catch { out.className = 'result bad'; out.textContent = 'Could not reach the breach service. Check your connection.'; }
+    pw.value = '';
+  };
+  body.querySelector<HTMLButtonElement>('#pw-go')!.onclick = go;
+  pw.onkeydown = e => { if (e.key === 'Enter') void go(); };
+  pw.focus();
+}
+
+// ───────────────────────────── space dialog ─────────────────────────────
+const COLORS = ['#6fbf73', '#6ea8fe', '#c792ea', '#f78c6c', '#ffcb6b', '#ff6b9d', '#4fd1c5', '#a3a8b0'];
+function spaceDialog(s?: Space) {
+  const body = $('#dialog-body');
+  let color = s?.color ?? COLORS[S.spaces.length % COLORS.length];
+  body.innerHTML = `<h3>${s ? 'Edit space' : 'New space'}</h3>
+    <input type="text" id="sp-icon" value="${esc(s?.icon ?? '✨')}" maxlength="4" style="width:64px;text-align:center;font-size:18px">
+    <input type="text" id="sp-name" value="${esc(s?.name ?? '')}" placeholder="Name (e.g. Research)">
+    <div class="swatches">${COLORS.map(c => `<button class="swatch${c === color ? ' on' : ''}" data-c="${c}" style="background:${c}"></button>`).join('')}</div>
+    <p class="muted">Each space is an isolated container with its own cookies and logins.</p>
+    <div class="actions">${s && S.spaces.length > 1 ? '<button class="btn danger" id="sp-del" style="margin-right:auto">Delete</button>' : ''}<button class="btn" id="sp-cancel">Cancel</button><button class="btn primary" id="sp-ok">${s ? 'Save' : 'Create'}</button></div>`;
+  body.querySelectorAll<HTMLButtonElement>('.swatch').forEach(b => b.onclick = () => {
+    color = b.dataset.c!; body.querySelectorAll('.swatch').forEach(x => x.classList.toggle('on', x === b));
+  });
+  const name = body.querySelector<HTMLInputElement>('#sp-name')!;
+  const ok = () => {
+    const n = name.value.trim(); const ic = body.querySelector<HTMLInputElement>('#sp-icon')!.value.trim() || '✨';
+    if (!n) { name.focus(); return; }
+    closeOverlay();
+    if (s) api.call('updateSpace', s.id, { name: n, icon: ic, color }); else api.call('createSpace', n, ic, color);
+  };
+  body.querySelector<HTMLButtonElement>('#sp-ok')!.onclick = ok;
+  name.onkeydown = e => { if (e.key === 'Enter') ok(); };
+  body.querySelector<HTMLButtonElement>('#sp-cancel')!.onclick = closeOverlay;
+  const del = body.querySelector<HTMLButtonElement>('#sp-del');
+  if (del && s) del.onclick = () => { if (confirm(`Delete “${s.name}” and close its tabs? Its cookies and logins will be erased.`)) { closeOverlay(); api.call('deleteSpace', s.id); } };
+  showOverlay('dialog');
+  name.focus();
+}
+$('#dialog').addEventListener('mousedown', e => { if (e.target === e.currentTarget) closeOverlay(); });

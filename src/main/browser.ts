@@ -1,0 +1,722 @@
+import {
+  app, BaseWindow, WebContentsView, Menu, clipboard, dialog, ipcMain, net, session,
+  type Session, type WebContents, type Input, type MenuItemConstructorOptions,
+} from 'electron';
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { JsonStore } from './store';
+import { TrailStore } from './trail';
+import { Shield } from './security/shield';
+import { PermissionManager, type PromptRequest } from './security/permissions';
+import { analyzeHost, type RiskResult } from './security/lookalike';
+import { pwnedCount } from './security/breach';
+import { loadPolicy, isDomainBlocked, POLICY_SETTING_KEYS, type Policy } from './policy';
+
+const SIDEBAR = 264;
+const PAD = 8;
+const SLEEP_AFTER_MS = 30 * 60_000;
+const NEWTAB = 'arbor://pages/newtab.html';
+const DANGEROUS_EXT = /\.(exe|msi|scr|bat|cmd|com|pif|ps1|vbs|vbe|jse?|jar|wsf|hta|lnk|dmg|pkg|apk|appimage|sh|run|deb|rpm)$/i;
+
+export const SEARCH_ENGINES: Record<string, string> = {
+  duckduckgo: 'https://duckduckgo.com/?q=%s',
+  google: 'https://www.google.com/search?q=%s',
+  brave: 'https://search.brave.com/search?q=%s',
+  startpage: 'https://www.startpage.com/do/search?q=%s',
+  bing: 'https://www.bing.com/search?q=%s',
+};
+
+export interface Space { id: string; name: string; color: string; icon: string }
+interface Tab {
+  id: number;
+  view?: WebContentsView;          // undefined = sleeping (unloaded, restored lazily)
+  spaceId: string;
+  title: string;
+  url: string;
+  favicon?: string;
+  pinned: boolean;
+  loading: boolean;
+  audible: boolean;
+  lastActive: number;
+  prevUrl?: string;                // for same-tab trail edges
+  opener?: string;                 // for new-tab trail edges
+  httpsFrom?: string;              // original http:// URL when we upgraded
+  warning?: { kind: 'https-failed'; httpUrl: string } | { kind: 'danger'; url: string; risk: RiskResult };
+  risk?: RiskResult;
+}
+
+interface Settings {
+  httpsOnly: boolean; blockTrackers: boolean; phishingProtection: boolean; searchEngine: string;
+  compact: boolean; siteAllowlist: string[]; httpsExceptions: string[];
+}
+const DEFAULT_SETTINGS: Settings = {
+  httpsOnly: true, blockTrackers: true, phishingProtection: true, searchEngine: 'duckduckgo',
+  compact: false, siteAllowlist: [], httpsExceptions: [],
+};
+const DEFAULT_SPACES: Space[] = [
+  { id: 'personal', name: 'Personal', color: '#6fbf73', icon: '🌿' },
+  { id: 'work', name: 'Work', color: '#6ea8fe', icon: '💼' },
+];
+
+export class Browser {
+  readonly win: BaseWindow;
+  private ui: WebContentsView;
+  private tabs: Tab[] = [];
+  private activeBySpace = new Map<string, number>();
+  private closed: { url: string; spaceId: string }[] = [];
+  private seq = 0;
+  private overlay = false;
+  private topInset = 0;
+  private peek = false;
+  private fullscreen = false;
+  private riskBypass = new Set<string>();
+  private sessions = new Set<Session>();
+  private stateTimer?: NodeJS.Timeout;
+
+  private settings = new JsonStore<Settings>('settings', DEFAULT_SETTINGS);
+  private saved = new JsonStore<{ spaces: Space[]; activeSpaceId: string; tabs: { url: string; title: string; favicon?: string; spaceId: string; pinned: boolean }[] }>(
+    'session', { spaces: DEFAULT_SPACES, activeSpaceId: 'personal', tabs: [] });
+  private trail = new TrailStore();
+  private policy: Policy;
+  private policySources: string[];
+  private perms: PermissionManager;
+  private shield: Shield;
+
+  constructor(private pagesDir: string, uiDir: string, preload: string) {
+    ({ policy: this.policy, sources: this.policySources } = loadPolicy());
+
+    this.perms = new PermissionManager(req => this.promptPermission(req));
+    this.shield = new Shield({
+      enabled: () => this.setting('blockTrackers'),
+      httpsOnly: () => this.setting('httpsOnly'),
+      pageHost: id => this.tabByWc(id)?.url ? hostOf(this.tabByWc(id)!.url) : undefined,
+      isSiteAllowed: host => this.settings.data.siteAllowlist.includes(host),
+      isDomainBlocked: host => isDomainBlocked(host, this.policy.blockedDomains),
+      isHttpsException: host => this.settings.data.httpsExceptions.includes(host),
+      onUpgrade: (id, httpUrl) => { const t = this.tabByWc(id); if (t) t.httpsFrom = httpUrl; },
+      screen: (id, url) => this.screen(id, url),
+    });
+    void this.shield.init(app.getPath('userData')).then(() => this.pushState());
+
+    this.win = new BaseWindow({
+      width: 1340, height: 860, minWidth: 720, minHeight: 480, frame: false,
+      backgroundColor: '#15171a', title: 'Arbor', show: false,
+    });
+    this.ui = new WebContentsView({
+      webPreferences: { preload, sandbox: true, contextIsolation: true, nodeIntegration: false, partition: 'arbor-ui' },
+    });
+    this.ui.setBackgroundColor('#00000000');
+    this.win.contentView.addChildView(this.ui);
+    this.ui.webContents.on('before-input-event', (e, input) => this.onInput(e, input));
+    this.ui.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    this.ui.webContents.on('will-navigate', e => e.preventDefault());
+    void this.ui.webContents.loadFile(path.join(uiDir, 'index.html'));
+    this.ui.webContents.once('did-finish-load', () => { this.win.show(); this.pushState(); });
+
+    this.win.on('resize', () => this.layout());
+    this.win.on('maximize', () => this.pushState());
+    this.win.on('unmaximize', () => this.pushState());
+    this.win.on('closed', () => this.persistAll());
+
+    this.registerIpc();
+    this.restore();
+    setInterval(() => this.sleepIdleTabs(), 60_000).unref();
+  }
+
+  // ───────────────────────────── settings / policy ─────────────────────────────
+  private setting<K extends keyof Settings>(k: K): Settings[K] {
+    const p = this.policy as Record<string, unknown>;
+    return (k in p ? p[k] : this.settings.data[k]) as Settings[K];
+  }
+  private lockedKeys(): string[] { return POLICY_SETTING_KEYS.filter(k => k in this.policy); }
+
+  // ───────────────────────────── tabs ─────────────────────────────
+  get activeSpaceId(): string { return this.saved.data.activeSpaceId; }
+  private get active(): Tab | undefined {
+    const id = this.activeBySpace.get(this.activeSpaceId);
+    return this.tabs.find(t => t.id === id && t.spaceId === this.activeSpaceId);
+  }
+  private tabByWc(id?: number): Tab | undefined { return id === undefined ? undefined : this.tabs.find(t => t.view?.webContents.id === id); }
+  private spaceTabs(spaceId = this.activeSpaceId): Tab[] { return this.tabs.filter(t => t.spaceId === spaceId); }
+
+  newTab(url = NEWTAB, opts: { spaceId?: string; background?: boolean; opener?: string; title?: string; favicon?: string; pinned?: boolean; sleeping?: boolean } = {}): Tab {
+    const tab: Tab = {
+      id: ++this.seq, spaceId: opts.spaceId ?? this.activeSpaceId, title: opts.title ?? '', url, favicon: opts.favicon,
+      pinned: !!opts.pinned, loading: false, audible: false, lastActive: Date.now(), opener: opts.opener,
+    };
+    // Insert right after the opener's tab (Chrome-like), else at the end.
+    const openerIdx = opts.opener ? this.tabs.findIndex(t => t.id === this.activeBySpace.get(tab.spaceId)) : -1;
+    if (openerIdx >= 0) this.tabs.splice(openerIdx + 1, 0, tab); else this.tabs.push(tab);
+    if (!opts.sleeping) this.wake(tab);
+    if (!opts.background) this.activate(tab.id);
+    this.pushState();
+    this.persist();
+    return tab;
+  }
+
+  private wake(tab: Tab): WebContentsView {
+    if (tab.view) return tab.view;
+    const partition = `persist:space-${tab.spaceId}`;
+    this.prepareSession(session.fromPartition(partition));
+    const view = new WebContentsView({
+      webPreferences: { partition, sandbox: true, contextIsolation: true, nodeIntegration: false, safeDialogs: true, spellcheck: true },
+    });
+    view.setBorderRadius(10);
+    view.setBackgroundColor('#ffffff');
+    view.setVisible(false);
+    tab.view = view;
+    this.win.contentView.addChildView(view);
+    this.wire(tab, view.webContents);
+    void view.webContents.loadURL(tab.url).catch(() => { /* surfaced via did-fail-load */ });
+    return view;
+  }
+
+  private sleep(tab: Tab): void {
+    if (!tab.view) return;
+    const v = tab.view;
+    tab.view = undefined;
+    this.win.contentView.removeChildView(v);
+    v.webContents.close();
+    this.pushState();
+  }
+
+  private sleepIdleTabs(): void {
+    const now = Date.now();
+    for (const t of this.tabs) {
+      if (t.view && t !== this.active && !t.audible && now - t.lastActive > SLEEP_AFTER_MS) this.sleep(t);
+    }
+  }
+
+  activate(id: number): void {
+    const tab = this.tabs.find(t => t.id === id);
+    if (!tab) return;
+    if (tab.spaceId !== this.activeSpaceId) this.saved.data.activeSpaceId = tab.spaceId;
+    this.activeBySpace.set(tab.spaceId, id);
+    tab.lastActive = Date.now();
+    this.wake(tab);
+    this.layout();
+    if (!this.overlay) tab.view!.webContents.focus();
+    this.pushState();
+    this.persist();
+  }
+
+  closeTab(id: number): void {
+    const idx = this.tabs.findIndex(t => t.id === id);
+    if (idx < 0) return;
+    const tab = this.tabs[idx];
+    const wasActive = this.activeBySpace.get(tab.spaceId) === id;
+    const siblingIdx = this.spaceTabs(tab.spaceId).indexOf(tab);
+    if (/^https?:/.test(tab.url)) this.closed.push({ url: tab.url, spaceId: tab.spaceId });
+    this.sleep(tab);
+    this.tabs.splice(idx, 1);
+    if (wasActive) {
+      const siblings = this.spaceTabs(tab.spaceId);
+      const next = siblings[Math.min(siblingIdx, siblings.length - 1)];
+      if (next) this.activate(next.id); else { this.activeBySpace.delete(tab.spaceId); this.layout(); }
+    }
+    this.pushState();
+    this.persist();
+  }
+
+  private navigate(input: string, tab = this.active): void {
+    const url = this.resolveInput(input);
+    if (!tab) { this.newTab(url); return; }
+    tab.url = url;
+    if (!tab.view) this.wake(tab); else void tab.view.webContents.loadURL(url).catch(() => {});
+    tab.view!.webContents.focus();
+  }
+
+  private resolveInput(input: string): string {
+    const s = input.trim();
+    if (!s) return NEWTAB;
+    if (/^(https?|file|arbor|about|chrome|view-source):/i.test(s)) return s;
+    if (/^(localhost|\d{1,3}(\.\d{1,3}){3}|\[[0-9a-f:]+\])(:\d+)?(\/|$)/i.test(s)) return `http://${s}`;
+    if (!/\s/.test(s) && /^[^\s/]+\.[a-z]{2,}(:\d+)?(\/.*)?$/i.test(s)) return `https://${s}`;
+    const tpl = SEARCH_ENGINES[this.setting('searchEngine')] ?? SEARCH_ENGINES.duckduckgo;
+    return tpl.replace('%s', encodeURIComponent(s));
+  }
+
+  // ───────────────────────────── per-tab wiring ─────────────────────────────
+  private wire(tab: Tab, wc: WebContents): void {
+    const update = () => this.pushState();
+    wc.on('before-input-event', (e, input) => this.onInput(e, input));
+    wc.on('did-start-loading', () => { tab.loading = true; update(); });
+    wc.on('did-stop-loading', () => { tab.loading = false; update(); });
+    wc.on('page-title-updated', (_e, title) => { tab.title = title; this.trail.update(tab.url, { title }); update(); this.persist(); });
+    wc.on('page-favicon-updated', (_e, icons) => { tab.favicon = icons[0]; this.trail.update(tab.url, { favicon: icons[0] }); update(); });
+    wc.on('audio-state-changed', e => { tab.audible = e.audible; update(); });
+    wc.on('did-navigate', (_e, url, code) => this.onNavigated(tab, url, code));
+    wc.on('did-navigate-in-page', (_e, url, isMain) => { if (isMain) this.onNavigated(tab, url); });
+    wc.on('did-fail-load', (_e, code, _desc, url, isMain) => {
+      // -3 = aborted (e.g. user navigated away). Anything else on an upgraded URL → offer HTTP fallback.
+      if (!isMain || code === -3 || !tab.httpsFrom) return;
+      if (hostOf(url) === hostOf(tab.httpsFrom)) { tab.warning = { kind: 'https-failed', httpUrl: tab.httpsFrom }; update(); }
+    });
+    wc.on('enter-html-full-screen', () => { this.fullscreen = true; this.win.setFullScreen(true); this.layout(); });
+    wc.on('leave-html-full-screen', () => { this.fullscreen = false; this.win.setFullScreen(false); this.layout(); });
+    wc.on('found-in-page', (_e, r) => this.ui.webContents.send('find', { active: r.activeMatchOrdinal, matches: r.matches }));
+    wc.on('context-menu', (_e, p) => this.contextMenu(tab, wc, p));
+    wc.setWindowOpenHandler(({ url, disposition }) => {
+      if (/^https?:|^about:blank/.test(url)) {
+        this.newTab(url, { spaceId: tab.spaceId, opener: tab.url, background: disposition === 'background-tab' });
+      }
+      return { action: 'deny' };
+    });
+    wc.on('will-navigate', (e, url) => { if (!/^(https?|arbor):/.test(url)) e.preventDefault(); });
+    if (this.policy.disableDevTools) wc.on('devtools-opened', () => wc.closeDevTools());
+  }
+
+  private onNavigated(tab: Tab, url: string, code?: number): void {
+    const from = tab.prevUrl ?? tab.opener;
+    const kind = tab.prevUrl ? 'nav' : 'open';
+    tab.url = url;
+    tab.opener = undefined;
+    if (code !== undefined) {
+      tab.favicon = undefined; // a new document announces its own favicon
+
+      if (!tab.warning || tab.warning.kind !== 'danger' || !url.startsWith('arbor:')) tab.warning = undefined;
+      if (url.startsWith('https:')) tab.httpsFrom = undefined;
+    }
+    tab.risk = /^https?:/.test(url) ? analyzeHost(hostOf(url)) : undefined;
+    if (!url.startsWith('arbor:')) {
+      this.trail.visit(url, tab.view?.webContents.getTitle() ?? '', tab.spaceId, from, kind);
+      tab.prevUrl = url;
+    }
+    this.pushState();
+    this.persist();
+  }
+
+  /** Phishing screen called from the network layer for every top-level navigation. */
+  private screen(wcId: number | undefined, url: URL): string | undefined {
+    if (!this.setting('phishingProtection') || !/^https?:$/.test(url.protocol) || this.riskBypass.has(url.hostname)) return;
+    const risk = analyzeHost(url.hostname);
+    if (risk.level !== 'danger') return;
+    const tab = this.tabByWc(wcId);
+    if (tab) { tab.warning = { kind: 'danger', url: url.toString(), risk }; this.pushState(); }
+    const q = new URLSearchParams({ host: risk.displayHost, imitates: risk.imitates ?? '', reasons: risk.reasons.join('\n') });
+    return `arbor://pages/warning.html?${q}`;
+  }
+
+  private contextMenu(tab: Tab, wc: WebContents, p: Electron.ContextMenuParams): void {
+    const items: MenuItemConstructorOptions[] = [];
+    if (p.linkURL) {
+      items.push(
+        { label: 'Open Link in New Tab', click: () => this.newTab(p.linkURL, { spaceId: tab.spaceId, opener: tab.url, background: true }) },
+        ...this.saved.data.spaces.filter(s => s.id !== tab.spaceId).map(s => ({
+          label: `Open Link in ${s.icon} ${s.name}`, click: () => this.newTab(p.linkURL, { spaceId: s.id, background: true }),
+        })),
+        { label: 'Copy Link', click: () => clipboard.writeText(p.linkURL) },
+        { type: 'separator' });
+    }
+    if (p.mediaType === 'image' && p.srcURL) {
+      items.push(
+        { label: 'Open Image in New Tab', click: () => this.newTab(p.srcURL, { spaceId: tab.spaceId, opener: tab.url }) },
+        { label: 'Copy Image', click: () => wc.copyImageAt(p.x, p.y) },
+        { label: 'Save Image As…', click: () => wc.downloadURL(p.srcURL) },
+        { type: 'separator' });
+    }
+    if (p.isEditable) items.push({ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }, { type: 'separator' });
+    else if (p.selectionText) {
+      const q = p.selectionText.trim().slice(0, 60);
+      items.push({ role: 'copy' }, { label: `Search for “${q}”`, click: () => this.newTab(this.resolveInput(q.includes(' ') ? q : `${q} `), { spaceId: tab.spaceId, opener: tab.url }) }, { type: 'separator' });
+    }
+    items.push(
+      { label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() },
+      { label: 'Forward', enabled: wc.navigationHistory.canGoForward(), click: () => wc.navigationHistory.goForward() },
+      { label: 'Reload', click: () => wc.reload() });
+    if (!this.policy.disableDevTools) items.push({ type: 'separator' }, { label: 'Inspect', click: () => wc.inspectElement(p.x, p.y) });
+    Menu.buildFromTemplate(items).popup();
+  }
+
+  // ───────────────────────────── sessions ─────────────────────────────
+  private prepareSession(ses: Session): void {
+    if (this.sessions.has(ses)) return;
+    this.sessions.add(ses);
+    ses.setUserAgent(cleanUA(ses.getUserAgent()));
+    this.shield.attach(ses);
+    ses.setPermissionRequestHandler((wc, perm, cb, details) => {
+      void this.perms.request(wc, perm, details as { requestingUrl?: string; mediaTypes?: string[] }).then(cb);
+    });
+    ses.setPermissionCheckHandler((_wc, perm, origin) => this.perms.check(origin, perm));
+    ses.protocol.handle('arbor', req => this.serveInternal(req.url));
+    ses.on('will-download', (e, item) => {
+      const name = item.getFilename();
+      const from = hostOf(item.getURL());
+      if (!DANGEROUS_EXT.test(name)) return;
+      const risky = item.getURL().startsWith('http:') || analyzeHost(from).level !== 'safe';
+      const choice = dialog.showMessageBoxSync(this.win, {
+        type: 'warning', buttons: ['Cancel download', 'Keep anyway'], defaultId: 0, cancelId: 0,
+        title: 'Executable download', message: `“${name}” can run code on your computer.`,
+        detail: `Source: ${from}${risky ? '\n⚠ This source looks risky (insecure connection or suspicious domain).' : ''}\nOnly keep it if you trust where it came from.`,
+      });
+      if (choice === 0) e.preventDefault();
+    });
+  }
+
+  private serveInternal(raw: string): Promise<Response> | Response {
+    const u = new URL(raw);
+    if (u.host !== 'pages') return new Response('Not found', { status: 404 });
+    const file = path.normalize(path.join(this.pagesDir, decodeURIComponent(u.pathname)));
+    if (!file.startsWith(this.pagesDir + path.sep) || !fs.existsSync(file)) return new Response('Not found', { status: 404 });
+    return net.fetch(pathToFileURL(file).toString());
+  }
+
+  // ───────────────────────────── layout ─────────────────────────────
+  layout(): void {
+    const { width: W, height: H } = this.win.getContentBounds();
+    this.ui.setBounds({ x: 0, y: 0, width: W, height: H });
+    const active = this.active;
+    const compact = this.settings.data.compact;
+    const left = this.fullscreen ? 0 : compact && !this.peek ? PAD : SIDEBAR;
+    const pad = this.fullscreen ? 0 : PAD;
+    const top = pad + (this.fullscreen ? 0 : this.topInset);
+    for (const t of this.tabs) {
+      if (!t.view) continue;
+      const show = t === active && !this.overlay;
+      if (show) {
+        t.view.setBounds({ x: left, y: top, width: Math.max(0, W - left - pad), height: Math.max(0, H - top - pad) });
+        t.view.setBorderRadius(this.fullscreen ? 0 : 10);
+      }
+      t.view.setVisible(show);
+    }
+  }
+
+  // ───────────────────────────── keyboard ─────────────────────────────
+  private onInput(e: Electron.Event, i: Input): void {
+    if (i.type !== 'keyDown') return;
+    const mod = i.control || i.meta;
+    const k = i.key.toLowerCase();
+    const run = (fn: () => void) => { e.preventDefault(); fn(); };
+    const wc = this.active?.view?.webContents;
+    const cmd = (name: string) => { this.ui.webContents.focus(); this.ui.webContents.send('command', name); };
+
+    if (mod && !i.shift && k === 't') return run(() => { this.newTab(); cmd('focus-url'); });
+    if (mod && i.shift && k === 't') return run(() => { const c = this.closed.pop(); if (c) this.newTab(c.url, { spaceId: c.spaceId }); });
+    if (mod && k === 'w') return run(() => { const a = this.active; if (a) this.closeTab(a.id); });
+    if (mod && k === 'l') return run(() => cmd('focus-url'));
+    if (mod && k === 'k') return run(() => cmd('palette'));
+    if (mod && !i.shift && k === 'f') return run(() => cmd('find'));
+    if (mod && i.shift && k === 'g') return run(() => cmd('graph'));
+    if (mod && i.shift && k === 's') return run(() => cmd('security'));
+    if (mod && k === '\\') return run(() => this.toggleCompact());
+    if ((mod && k === 'r') || k === 'f5') return run(() => (i.shift ? wc?.reloadIgnoringCache() : wc?.reload()));
+    if (i.alt && k === 'arrowleft') return run(() => wc?.navigationHistory.goBack());
+    if (i.alt && k === 'arrowright') return run(() => wc?.navigationHistory.goForward());
+    if (mod && k === 'tab') return run(() => this.cycleTab(i.shift ? -1 : 1));
+    if (mod && i.alt && /^[1-9]$/.test(k)) return run(() => { const s = this.saved.data.spaces[+k - 1]; if (s) this.switchSpace(s.id); });
+    if (mod && !i.alt && /^[1-9]$/.test(k)) return run(() => { const ts = this.spaceTabs(); const t = k === '9' ? ts.at(-1) : ts[+k - 1]; if (t) this.activate(t.id); });
+    if (mod && (k === '=' || k === '+')) return run(() => wc && wc.setZoomLevel(wc.getZoomLevel() + 0.5));
+    if (mod && k === '-') return run(() => wc && wc.setZoomLevel(wc.getZoomLevel() - 0.5));
+    if (mod && k === '0') return run(() => wc?.setZoomLevel(0));
+    if (!this.policy.disableDevTools && (k === 'f12' || (mod && i.shift && k === 'i'))) return run(() => wc?.toggleDevTools());
+  }
+
+  private cycleTab(dir: number): void {
+    const ts = this.spaceTabs();
+    if (!ts.length) return;
+    const i = ts.findIndex(t => t.id === this.active?.id);
+    this.activate(ts[(i + dir + ts.length) % ts.length].id);
+  }
+
+  // ───────────────────────────── spaces ─────────────────────────────
+  switchSpace(id: string): void {
+    if (!this.saved.data.spaces.some(s => s.id === id)) return;
+    this.saved.data.activeSpaceId = id;
+    const a = this.active ?? this.spaceTabs(id)[0];
+    if (a) this.activate(a.id); else { this.layout(); this.pushState(); }
+    this.persist();
+  }
+
+  private toggleCompact(): void {
+    this.settings.data.compact = !this.settings.data.compact;
+    this.settings.save();
+    this.layout();
+    this.pushState();
+  }
+
+  // ───────────────────────────── permissions prompt ─────────────────────────────
+  private promptPermission(req: PromptRequest): void {
+    this.ui.webContents.send('permission', req);
+  }
+
+  // ───────────────────────────── state & persistence ─────────────────────────────
+  private pushState(): void {
+    clearTimeout(this.stateTimer);
+    this.stateTimer = setTimeout(() => {
+      if (this.ui.webContents.isDestroyed()) return;
+      this.ui.webContents.send('state', this.state());
+    }, 16);
+  }
+
+  private state() {
+    const active = this.active;
+    return {
+      spaces: this.saved.data.spaces,
+      activeSpaceId: this.activeSpaceId,
+      activeTabId: active?.id,
+      tabs: this.tabs.map(t => {
+        const wc = t.view?.webContents;
+        return {
+          id: t.id, spaceId: t.spaceId, title: t.title || prettyUrl(t.url), url: t.url, favicon: t.favicon,
+          pinned: t.pinned, loading: t.loading, audible: t.audible, muted: !!wc?.isAudioMuted(), sleeping: !t.view,
+          canGoBack: !!wc?.navigationHistory.canGoBack(), canGoForward: !!wc?.navigationHistory.canGoForward(),
+          risk: t.risk, warning: t.warning, blocked: wc ? this.shield.blockedFor(wc.id).count : 0,
+        };
+      }),
+      settings: { ...this.settings.data, httpsOnly: this.setting('httpsOnly'), blockTrackers: this.setting('blockTrackers'),
+        phishingProtection: this.setting('phishingProtection'), searchEngine: this.setting('searchEngine') },
+      locked: this.lockedKeys(),
+      organization: this.policy.organization,
+      shield: { ready: !!this.shield.blocker, total: this.shield.totalBlocked },
+      maximized: this.win.isMaximized(),
+      platform: process.platform,
+    };
+  }
+
+  private persist(): void {
+    this.saved.data.tabs = this.tabs
+      .filter(t => /^https?:/.test(t.url))
+      .map(t => ({ url: t.url, title: t.title, favicon: t.favicon, spaceId: t.spaceId, pinned: t.pinned }));
+    this.saved.save();
+  }
+
+  persistAll(): void {
+    this.persist();
+    this.saved.flush(); this.settings.flush(); this.trail.flush(); this.perms.flush();
+  }
+
+  private restore(): void {
+    const { tabs, activeSpaceId } = this.saved.data;
+    for (const t of tabs) this.newTab(t.url, { ...t, background: true, sleeping: true });
+    for (const s of this.saved.data.spaces) { const first = this.spaceTabs(s.id)[0]; if (first) this.activeBySpace.set(s.id, first.id); }
+    if (!this.spaceTabs(activeSpaceId).length) this.newTab(this.policy.homepage ?? NEWTAB, { spaceId: activeSpaceId });
+    else this.activate(this.activeBySpace.get(activeSpaceId)!);
+  }
+
+  openExternalUrl(url: string): void { this.newTab(url); this.win.focus(); }
+
+  /** Dev-only: drive the UI through its overlays and save screenshots (ARBOR_SELFTEST=<dir>). */
+  async selfTest(dir: string): Promise<void> {
+    const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
+    const shot = async (name: string) => {
+      const img = await this.ui.webContents.capturePage();
+      fs.writeFileSync(path.join(dir, `${name}.png`), img.toPNG());
+      const page = this.active?.view?.webContents;
+      if (page && !this.overlay) fs.writeFileSync(path.join(dir, `${name}-page.png`), (await page.capturePage()).toPNG());
+    };
+    const ui = (c: string) => this.ui.webContents.send('command', c);
+    await wait(4000);
+    for (const u of ['https://en.wikipedia.org/wiki/Tree_(graph_theory)', 'https://en.wikipedia.org/wiki/Graph_theory', 'https://news.ycombinator.com'])
+      { this.navigate(u); await wait(2500); }
+    this.newTab('https://en.wikipedia.org/wiki/Force-directed_graph_drawing', { opener: 'https://en.wikipedia.org/wiki/Graph_theory' });
+    await wait(3000);
+    await shot('1-main');
+    ui('security'); await wait(1500); await shot('2-security');
+    ui('palette'); await wait(800); await shot('3-palette');
+    ui('graph'); await wait(3500); await shot('4-graph');
+    ui('graph'); await wait(500);
+    this.navigate('https://paypa1-secure-login.com/'); await wait(2500); await shot('5-phish');
+    console.log('[selftest] done');
+    app.quit();
+  }
+
+  // ───────────────────────────── IPC from the UI ─────────────────────────────
+  private registerIpc(): void {
+    const api: Record<string, (...a: never[]) => unknown> = {
+      getState: () => this.state(),
+      newTab: (url?: string) => this.newTab(url ? this.resolveInput(url) : NEWTAB),
+      closeTab: (id: number) => this.closeTab(id),
+      activateTab: (id: number) => this.activate(id),
+      navigate: (input: string) => this.navigate(input),
+      back: () => this.active?.view?.webContents.navigationHistory.goBack(),
+      forward: () => this.active?.view?.webContents.navigationHistory.goForward(),
+      reload: () => this.active?.view?.webContents.reload(),
+      stop: () => this.active?.view?.webContents.stop(),
+      togglePin: (id: number) => { const t = this.tabs.find(x => x.id === id); if (t) { t.pinned = !t.pinned; this.pushState(); this.persist(); } },
+      toggleMute: (id: number) => { const wc = this.tabs.find(x => x.id === id)?.view?.webContents; if (wc) { wc.setAudioMuted(!wc.isAudioMuted()); this.pushState(); } },
+      sleepTab: (id: number) => { const t = this.tabs.find(x => x.id === id); if (t && t !== this.active) this.sleep(t); },
+      moveTab: (id: number, beforeId: number | null) => {
+        const i = this.tabs.findIndex(t => t.id === id);
+        if (i < 0) return;
+        const [t] = this.tabs.splice(i, 1);
+        const j = beforeId === null ? -1 : this.tabs.findIndex(x => x.id === beforeId);
+        if (j < 0) this.tabs.push(t); else this.tabs.splice(j, 0, t);
+        this.pushState(); this.persist();
+      },
+      moveTabToSpace: (id: number, spaceId: string) => {
+        const t = this.tabs.find(x => x.id === id);
+        if (!t || t.spaceId === spaceId) return;
+        // Spaces are isolated containers (separate cookies), so the page is reloaded in the target space.
+        const url = t.url; this.closeTab(id); this.newTab(url, { spaceId, background: true });
+      },
+      switchSpace: (id: string) => this.switchSpace(id),
+      createSpace: (name: string, icon: string, color: string) => {
+        const id = `${Date.now().toString(36)}`;
+        this.saved.data.spaces.push({ id, name, icon, color });
+        this.switchSpace(id);
+        this.newTab();
+      },
+      updateSpace: (id: string, patch: Partial<Space>) => {
+        const s = this.saved.data.spaces.find(x => x.id === id);
+        if (s) { Object.assign(s, { name: patch.name ?? s.name, icon: patch.icon ?? s.icon, color: patch.color ?? s.color }); this.persist(); this.pushState(); }
+      },
+      deleteSpace: (id: string) => {
+        const spaces = this.saved.data.spaces;
+        if (spaces.length <= 1) return;
+        this.spaceTabs(id).forEach(t => this.closeTab(t.id));
+        this.saved.data.spaces = spaces.filter(s => s.id !== id);
+        void session.fromPartition(`persist:space-${id}`).clearData();
+        if (this.activeSpaceId === id) this.switchSpace(this.saved.data.spaces[0].id);
+        this.persist(); this.pushState();
+      },
+      exportSpaces: async () => {
+        const r = await dialog.showSaveDialog(this.win, { defaultPath: 'arbor-spaces.json' });
+        if (r.filePath) fs.writeFileSync(r.filePath, JSON.stringify({ arbor: 1, spaces: this.saved.data.spaces, tabs: this.saved.data.tabs }, null, 2));
+      },
+      importSpaces: async () => {
+        const r = await dialog.showOpenDialog(this.win, { filters: [{ name: 'Arbor spaces', extensions: ['json'] }] });
+        if (!r.filePaths[0]) return;
+        const data = JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8')) as { spaces: Space[]; tabs: { url: string; title: string; spaceId: string; pinned: boolean }[] };
+        for (const s of data.spaces ?? []) if (!this.saved.data.spaces.some(x => x.id === s.id)) this.saved.data.spaces.push(s);
+        for (const t of data.tabs ?? []) if (/^https?:/.test(t.url)) this.newTab(t.url, { ...t, background: true, sleeping: true });
+        this.persist(); this.pushState();
+      },
+      setOverlay: (on: boolean) => { this.overlay = on; this.layout(); if (!on) this.active?.view?.webContents.focus(); },
+      setTopInset: (px: number) => { this.topInset = Math.max(0, Math.min(200, px)); this.layout(); },
+      setPeek: (on: boolean) => { this.peek = on; this.layout(); },
+      toggleCompact: () => this.toggleCompact(),
+      focusPage: () => this.active?.view?.webContents.focus(),
+      find: (text: string, forward = true, findNext = false) => {
+        const wc = this.active?.view?.webContents;
+        if (wc && text) wc.findInPage(text, { forward, findNext });
+        else wc?.stopFindInPage('clearSelection');
+      },
+      stopFind: () => this.active?.view?.webContents.stopFindInPage('clearSelection'),
+      palette: (q: string) => ({
+        tabs: this.tabs.filter(t => `${t.title} ${t.url}`.toLowerCase().includes(q.toLowerCase())).slice(0, 8)
+          .map(t => ({ id: t.id, title: t.title || prettyUrl(t.url), url: t.url, favicon: t.favicon, spaceId: t.spaceId })),
+        history: q ? this.trail.search(q, 8) : [],
+      }),
+      // Trail graph
+      getTrail: () => ({ ...this.trail.snapshot(), open: this.tabs.map(t => ({ id: t.id, url: t.url })) }),
+      clearTrail: () => this.trail.clear(),
+      openUrl: (url: string) => {
+        const open = this.tabs.find(t => t.url === url);
+        if (open) this.activate(open.id); else this.newTab(url);
+      },
+      // Security
+      securityReport: () => this.securityReport(),
+      setSetting: (key: keyof Settings, value: never) => {
+        if (this.lockedKeys().includes(key)) return;
+        (this.settings.data as unknown as Record<string, unknown>)[key] = value;
+        this.settings.save(); this.pushState();
+      },
+      resetSettings: () => {
+        this.settings.data = { ...DEFAULT_SETTINGS, siteAllowlist: [], httpsExceptions: [] };
+        this.settings.save(); this.layout(); this.pushState();
+      },
+      toggleSiteShield: (host: string) => {
+        const list = this.settings.data.siteAllowlist;
+        const i = list.indexOf(host);
+        if (i >= 0) list.splice(i, 1); else list.push(host);
+        this.settings.save();
+        this.active?.view?.webContents.reload();
+      },
+      permissionRespond: (id: number, allow: boolean, remember: boolean) => this.perms.respond(id, allow, remember),
+      revokePermission: (origin: string, permission?: string) => this.perms.revoke(origin, permission),
+      breachCheck: (password: string) => pwnedCount(password),
+      proceedAnyway: () => {
+        const t = this.active;
+        if (t?.warning?.kind !== 'danger') return;
+        const url = t.warning.url;
+        this.riskBypass.add(hostOf(url));
+        t.warning = undefined;
+        this.navigate(url, t);
+      },
+      continueHttp: () => {
+        const t = this.active;
+        if (t?.warning?.kind !== 'https-failed') return;
+        const url = t.warning.httpUrl;
+        this.settings.data.httpsExceptions.push(hostOf(url));
+        this.settings.save();
+        t.warning = undefined; t.httpsFrom = undefined;
+        this.navigate(url, t);
+      },
+      goBackFromWarning: () => {
+        const t = this.active;
+        if (!t) return;
+        t.warning = undefined;
+        const wc = t.view?.webContents;
+        if (wc?.navigationHistory.canGoBack()) wc.navigationHistory.goBack(); else this.navigate(NEWTAB, t);
+      },
+      exportReport: async () => {
+        const r = await dialog.showSaveDialog(this.win, { defaultPath: `arbor-security-report-${new Date().toISOString().slice(0, 10)}.json` });
+        if (!r.filePath) return;
+        const report = {
+          generatedAt: new Date().toISOString(), app: `Arbor ${app.getVersion()}`,
+          policy: { sources: this.policySources, ...this.policy },
+          settings: this.state().settings, trackersBlockedThisSession: this.shield.totalBlocked,
+          permissions: this.perms.all(),
+          openTabs: this.tabs.map(t => ({ url: t.url, risk: t.risk?.level ?? 'n/a', reasons: t.risk?.reasons ?? [] })),
+        };
+        fs.writeFileSync(r.filePath, JSON.stringify(report, null, 2));
+        return r.filePath;
+      },
+      // Window
+      minimize: () => this.win.minimize(),
+      maximize: () => (this.win.isMaximized() ? this.win.unmaximize() : this.win.maximize()),
+      close: () => this.win.close(),
+    };
+    ipcMain.handle('arbor:call', (e, method: string, ...args: any[]) => {
+      if (e.sender !== this.ui.webContents) throw new Error('forbidden');
+      const fn = Object.hasOwn(api, method) ? api[method] : undefined;
+      if (!fn) throw new Error(`unknown method ${method}`);
+      return fn(...(args as never[]));
+    });
+  }
+
+  private securityReport() {
+    const t = this.active;
+    const wc = t?.view?.webContents;
+    const url = t?.url ?? '';
+    const host = hostOf(url);
+    const https = url.startsWith('https:');
+    const blocked = wc ? this.shield.blockedFor(wc.id) : { count: 0, hosts: [] };
+    const risk = t?.risk;
+    const granted = /^https?:/.test(url) ? this.perms.forOrigin(url) : {};
+    const allowList = Object.entries(granted).filter(([, d]) => d === 'allow').map(([p]) => p);
+
+    // Shield score: start at 100, subtract for each weakness we can observe.
+    let score = 100;
+    const notes: string[] = [];
+    if (!/^https?:/.test(url)) { score = 100; notes.push('Internal Arbor page'); }
+    else {
+      if (!https) { score -= 40; notes.push('Connection is not encrypted (HTTP)'); }
+      if (risk?.level === 'danger') { score -= 50; } else if (risk?.level === 'caution') score -= 15;
+      risk?.reasons.forEach(r => notes.push(r));
+      if (blocked.count > 20) { score -= 10; notes.push(`Heavy tracking: ${blocked.count} trackers blocked`); }
+      else if (blocked.count > 0) notes.push(`${blocked.count} tracker${blocked.count > 1 ? 's' : ''} blocked`);
+      if (allowList.length) { score -= 5 * allowList.length; notes.push(`Has access to: ${allowList.join(', ')}`); }
+      if (this.settings.data.siteAllowlist.includes(host)) { score -= 10; notes.push('Shield is turned off for this site'); }
+    }
+    score = Math.max(0, Math.min(100, score));
+    const grade = score >= 90 ? 'A' : score >= 75 ? 'B' : score >= 60 ? 'C' : score >= 40 ? 'D' : 'F';
+    return {
+      url, host, https, grade, score, notes, risk, blocked,
+      shieldOff: this.settings.data.siteAllowlist.includes(host),
+      sitePermissions: granted,
+      permissions: this.perms.all(),
+      totalBlocked: this.shield.totalBlocked,
+      policy: { organization: this.policy.organization, sources: this.policySources, keys: Object.keys(this.policy) },
+    };
+  }
+}
+
+function hostOf(u: string): string { try { return new URL(u).hostname; } catch { return ''; } }
+function prettyUrl(u: string): string {
+  if (u.startsWith(NEWTAB)) return 'New Tab';
+  try { const x = new URL(u); return x.hostname.replace(/^www\./, '') + (x.pathname === '/' ? '' : x.pathname); } catch { return u; }
+}
+/** Drop the Electron/app tokens so sites (e.g. Google sign-in) treat Arbor as the Chromium it is. */
+export function cleanUA(ua: string): string { return ua.replace(/\s(Electron|arbor|Arbor)\/\S+/g, ''); }

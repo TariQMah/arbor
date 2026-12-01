@@ -1,0 +1,52 @@
+{
+  "name": "arbor",
+  "productName": "Arbor",
+  "version": "0.1.0-beta",
+  "description": "A graph-native, security-first browser. Your browsing as a living tree.",
+  "main": "dist/main.js",
+  "author": "Aditya Aravind",
+  "license": "MIT",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "start": "npm run build && electron .",
+    "dist": "npm run build && electron-builder --linux AppImage",
+    "test": "esbuild test/*.test.ts --bundle --platform=node --outdir=.test --log-level=warning && node --test .test/"
+  },
+  "build": {
+    "appId": "dev.arbor.browser",
+    "productName": "Arbor",
+    "files": [
+      "dist/**",
+      "package.json"
+    ],
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Network;WebBrowser",
+      "icon": "assets/icon.png",
+      "mimeTypes": [
+        "x-scheme-handler/http",
+        "x-scheme-handler/https",
+        "text/html"
+      ]
+    },
+    "artifactName": "Arbor-${version}-${arch}.${ext}",
+    "directories": {
+      "output": "release"
+    }
+  },
+  "dependencies": {
+    "@ghostery/adblocker-electron": "^2.20.3"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
+  },
+  "repository": "github:adityaaravind/arbor",
+  "homepage": "https://github.com/adityaaravind/arbor"
+}

@@ -1,0 +1,16 @@
+import { build } from 'esbuild';
+import { cpSync, mkdirSync, rmSync } from 'node:fs';
+
+rmSync('dist', { recursive: true, force: true });
+mkdirSync('dist/ui', { recursive: true });
+const common = { bundle: true, sourcemap: true, logLevel: 'info', target: 'es2023' };
+await Promise.all([
+  build({ ...common, entryPoints: ['src/main/main.ts'], outfile: 'dist/main.js', platform: 'node', format: 'cjs',
+    external: ['electron', '@ghostery/*'] }),
+  build({ ...common, entryPoints: ['src/preload/ui.ts'], outfile: 'dist/preload-ui.js', platform: 'node', format: 'cjs',
+    external: ['electron'] }),
+  build({ ...common, entryPoints: ['src/renderer/app.ts'], outfile: 'dist/ui/app.js', platform: 'browser', format: 'iife' }),
+]);
+cpSync('src/renderer/index.html', 'dist/ui/index.html');
+cpSync('src/renderer/style.css', 'dist/ui/style.css');
+cpSync('src/pages', 'dist/pages', { recursive: true });

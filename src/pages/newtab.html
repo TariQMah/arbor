@@ -1,0 +1,17 @@
+<!doctype html><html><head><meta charset="utf-8"><title>New Tab</title>
+<style>
+html,body{margin:0;height:100%;background:#16181c;color:#e8eaed;font:14px/1.5 Inter,system-ui,sans-serif}
+body{display:grid;place-items:center;background:radial-gradient(80% 60% at 50% 0%,#1f2a22 0%,#16181c 70%)}
+main{text-align:center;display:flex;flex-direction:column;gap:18px;align-items:center}
+.clock{font-size:84px;font-weight:200;letter-spacing:-2px}
+.greet{color:#a3a8b0;font-size:18px;margin-top:-14px}
+.keys{display:flex;gap:18px;color:#6b717a;font-size:12px;margin-top:24px;flex-wrap:wrap;justify-content:center}
+kbd{font:11px ui-monospace,monospace;border:1px solid #333840;border-radius:4px;padding:1px 5px;color:#a3a8b0;margin-right:4px}
+svg{width:42px;height:42px;stroke:#6fbf73;fill:none;stroke-width:1.5;stroke-linecap:round}
+</style></head><body><main>
+<svg viewBox="0 0 24 24"><path d="M12 22v-7"/><path d="M12 15l-4-4M12 13l4-4"/><circle cx="12" cy="6" r="4"/></svg>
+<div class="clock" id="c"></div><div class="greet" id="g"></div>
+<div class="keys"><span><kbd>Ctrl L</kbd>search</span><span><kbd>Ctrl K</kbd>command palette</span><span><kbd>Ctrl ⇧ G</kbd>trail graph</span><span><kbd>Ctrl ⇧ S</kbd>security</span><span><kbd>Ctrl \</kbd>compact</span></div>
+</main><script>
+const t=()=>{const d=new Date();c.textContent=d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});const h=d.getHours();g.textContent=h<5?'Burning the midnight oil':h<12?'Good morning':h<18?'Good afternoon':'Good evening';};t();setInterval(t,10000);
+</script></body></html>
