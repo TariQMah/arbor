@@ -1,5 +1,5 @@
 import {
-  app, BaseWindow, WebContentsView, Menu, clipboard, dialog, ipcMain, net, session,
+  app, BaseWindow, WebContentsView, Menu, clipboard, dialog, ipcMain, net, screen, session,
   type Session, type WebContents, type Input, type MenuItemConstructorOptions,
 } from 'electron';
 import fs from 'node:fs';
@@ -73,6 +73,10 @@ export class Browser {
   private riskBypass = new Set<string>();
   private sessions = new Set<Session>();
   private stateTimer?: NodeJS.Timeout;
+  /** Glance: a floating preview of a link over a dimmed snapshot of the current page. */
+  private glance?: { view: WebContentsView; spaceId: string; opener: string; prevUrl?: string; url: string; title: string; favicon?: string; loading: boolean };
+  /** Split view: two tabs of the same space side by side. ratio = left pane share. */
+  private split?: { a: number; b: number; ratio: number };
 
   private settings = new JsonStore<Settings>('settings', DEFAULT_SETTINGS);
   private saved = new JsonStore<{ spaces: Space[]; activeSpaceId: string; tabs: { url: string; title: string; favicon?: string; spaceId: string; pinned: boolean }[] }>(
@@ -205,6 +209,7 @@ export class Browser {
     const idx = this.tabs.findIndex(t => t.id === id);
     if (idx < 0) return;
     const tab = this.tabs[idx];
+    if (this.split && (this.split.a === id || this.split.b === id)) this.split = undefined;
     const wasActive = this.activeBySpace.get(tab.spaceId) === id;
     const siblingIdx = this.spaceTabs(tab.spaceId).indexOf(tab);
     if (/^https?:/.test(tab.url)) this.closed.push({ url: tab.url, spaceId: tab.spaceId });
@@ -240,7 +245,13 @@ export class Browser {
   // ───────────────────────────── per-tab wiring ─────────────────────────────
   private wire(tab: Tab, wc: WebContents): void {
     const update = () => this.pushState();
-    wc.on('before-input-event', (e, input) => this.onInput(e, input));
+    wc.on('before-input-event', (e, input) => this.onInput(e, input, wc));
+    wc.on('focus', () => {
+      // In split view, clicking a pane makes it the active tab.
+      if (this.split && (tab.id === this.split.a || tab.id === this.split.b) && this.activeBySpace.get(tab.spaceId) !== tab.id) {
+        this.activeBySpace.set(tab.spaceId, tab.id); this.pushState();
+      }
+    });
     wc.on('did-start-loading', () => { tab.loading = true; update(); });
     wc.on('did-stop-loading', () => { tab.loading = false; update(); });
     wc.on('page-title-updated', (_e, title) => { tab.title = title; this.trail.update(tab.url, { title }); update(); this.persist(); });
@@ -258,6 +269,7 @@ export class Browser {
     wc.on('found-in-page', (_e, r) => this.ui.webContents.send('find', { active: r.activeMatchOrdinal, matches: r.matches }));
     wc.on('context-menu', (_e, p) => this.contextMenu(tab, wc, p));
     wc.setWindowOpenHandler(({ url, disposition }) => {
+      if (disposition === 'new-window' && /^https?:/.test(url)) { void this.openGlance(url, tab); return { action: 'deny' }; }
       if (/^https?:|^about:blank/.test(url)) {
         this.newTab(url, { spaceId: tab.spaceId, opener: tab.url, background: disposition === 'background-tab' });
       }
@@ -302,6 +314,7 @@ export class Browser {
     const items: MenuItemConstructorOptions[] = [];
     if (p.linkURL) {
       items.push(
+        { label: 'Open Link in Glance', accelerator: 'Shift+Click', click: () => void this.openGlance(p.linkURL, tab) },
         { label: 'Open Link in New Tab', click: () => this.newTab(p.linkURL, { spaceId: tab.spaceId, opener: tab.url, background: true }) },
         ...this.saved.data.spaces.filter(s => s.id !== tab.spaceId).map(s => ({
           label: `Open Link in ${s.icon} ${s.name}`, click: () => this.newTab(p.linkURL, { spaceId: s.id, background: true }),
@@ -363,28 +376,135 @@ export class Browser {
   }
 
   // ───────────────────────────── layout ─────────────────────────────
+  /** The page area to the right of the sidebar (below any banners). */
+  private contentRect() {
+    const { width: W, height: H } = this.win.getContentBounds();
+    const left = this.fullscreen ? 0 : this.settings.data.compact && !this.peek ? PAD : SIDEBAR;
+    const pad = this.fullscreen ? 0 : PAD;
+    const top = pad + (this.fullscreen ? 0 : this.topInset);
+    return { x: left, y: top, width: Math.max(0, W - left - pad), height: Math.max(0, H - top - pad) };
+  }
+
+  private glanceRect() {
+    const c = this.contentRect();
+    const mx = Math.round(Math.max(24, c.width * 0.06));
+    return { x: c.x + mx, y: c.y + 56, width: Math.max(0, c.width - 2 * mx), height: Math.max(0, c.height - 56 - 24) };
+  }
+
   layout(): void {
     const { width: W, height: H } = this.win.getContentBounds();
     this.ui.setBounds({ x: 0, y: 0, width: W, height: H });
     const active = this.active;
-    const compact = this.settings.data.compact;
-    const left = this.fullscreen ? 0 : compact && !this.peek ? PAD : SIDEBAR;
-    const pad = this.fullscreen ? 0 : PAD;
-    const top = pad + (this.fullscreen ? 0 : this.topInset);
+    const c = this.contentRect();
+    const split = this.split && active && (active.id === this.split.a || active.id === this.split.b) && !this.fullscreen ? this.split : undefined;
+    const hidePages = this.overlay || !!this.glance;
     for (const t of this.tabs) {
       if (!t.view) continue;
-      const show = t === active && !this.overlay;
-      if (show) {
-        t.view.setBounds({ x: left, y: top, width: Math.max(0, W - left - pad), height: Math.max(0, H - top - pad) });
+      let show = !hidePages && (t === active || (!!split && (t.id === split.a || t.id === split.b)));
+      if (show && split) {
+        const gap = PAD;
+        const lw = Math.round((c.width - gap) * split.ratio);
+        t.view.setBounds(t.id === split.a ? { ...c, width: lw } : { ...c, x: c.x + lw + gap, width: c.width - lw - gap });
+        t.view.setBorderRadius(10);
+      } else if (show) {
+        t.view.setBounds(c);
         t.view.setBorderRadius(this.fullscreen ? 0 : 10);
       }
       t.view.setVisible(show);
     }
+    if (this.glance) {
+      this.glance.view.setBounds(this.glanceRect());
+      this.glance.view.setVisible(!this.overlay);
+    }
   }
 
+  // ───────────────────────────── glance ─────────────────────────────
+  private async openGlance(url: string, from: Tab): Promise<void> {
+    if (this.glance) this.closeGlance();
+    // Snapshot the current page so it can sit dimmed behind the preview.
+    let backdrop = '';
+    try { const img = await from.view?.webContents.capturePage(); if (img && !img.isEmpty()) backdrop = `data:image/jpeg;base64,${img.toJPEG(70).toString('base64')}`; } catch { /* ignore */ }
+    const partition = `persist:space-${from.spaceId}`;
+    const view = new WebContentsView({ webPreferences: { partition, sandbox: true, contextIsolation: true, nodeIntegration: false, safeDialogs: true } });
+    view.setBorderRadius(12);
+    view.setBackgroundColor('#ffffff');
+    const g = { view, spaceId: from.spaceId, opener: from.url, url, title: '', loading: true } as NonNullable<Browser['glance']>;
+    this.glance = g;
+    this.win.contentView.addChildView(view);
+    const wc = view.webContents;
+    const live = () => this.glance === g;
+    wc.on('before-input-event', (e, input) => { if (live()) this.onInput(e, input, wc); });
+    wc.on('page-title-updated', (_e, t) => { if (live()) { g.title = t; this.sendGlance(); } });
+    wc.on('page-favicon-updated', (_e, icons) => { if (live()) { g.favicon = icons[0]; this.sendGlance(); } });
+    wc.on('did-start-loading', () => { if (live()) { g.loading = true; this.sendGlance(); } });
+    wc.on('did-stop-loading', () => { if (live()) { g.loading = false; this.sendGlance(); } });
+    wc.on('did-navigate', (_e, u) => {
+      if (!live()) return;
+      g.url = u;
+      if (!u.startsWith('arbor:')) { this.trail.visit(u, '', g.spaceId, g.prevUrl ?? g.opener, g.prevUrl ? 'nav' : 'open'); g.prevUrl = u; }
+      this.sendGlance();
+    });
+    wc.setWindowOpenHandler(({ url: u }) => { if (live() && /^https?:/.test(u)) this.newTab(u, { spaceId: g.spaceId, opener: g.url, background: true }); return { action: 'deny' }; });
+    wc.on('will-navigate', (e, u) => { if (!/^(https?|arbor):/.test(u)) e.preventDefault(); });
+    wc.on('context-menu', (_e, p) => { if (live() && p.linkURL) this.newTab(p.linkURL, { spaceId: g.spaceId, opener: g.url, background: true }); });
+    this.layout();
+    this.ui.webContents.send('glance', { open: true, backdrop, rect: this.glanceRect(), url, title: '', loading: true });
+    void wc.loadURL(url).catch(() => {});
+    wc.focus();
+  }
+
+  private sendGlance(): void {
+    const g = this.glance;
+    if (!g) return;
+    this.ui.webContents.send('glance', { open: true, rect: this.glanceRect(), url: g.url, title: g.title, favicon: g.favicon, loading: g.loading });
+  }
+
+  closeGlance(): void {
+    const g = this.glance;
+    if (!g) return;
+    this.glance = undefined;
+    this.win.contentView.removeChildView(g.view);
+    g.view.webContents.close();
+    this.ui.webContents.send('glance', { open: false });
+    this.layout();
+    this.active?.view?.webContents.focus();
+  }
+
+  /** Turn the preview into a real tab, keeping the live page (no reload). Optionally split it beside the opener. */
+  promoteGlance(split = false): void {
+    const g = this.glance;
+    if (!g) return;
+    const opener = this.active;
+    this.glance = undefined;
+    this.ui.webContents.send('glance', { open: false });
+    const tab: Tab = { id: ++this.seq, view: g.view, spaceId: g.spaceId, title: g.title, url: g.url, favicon: g.favicon, pinned: false,
+      loading: g.loading, audible: false, lastActive: Date.now(), prevUrl: g.prevUrl };
+    const idx = opener ? this.tabs.indexOf(opener) : -1;
+    if (idx >= 0) this.tabs.splice(idx + 1, 0, tab); else this.tabs.push(tab);
+    this.wire(tab, g.view.webContents);
+    g.view.setBorderRadius(10);
+    if (split && opener && opener.spaceId === tab.spaceId) this.split = { a: opener.id, b: tab.id, ratio: 0.5 };
+    this.activate(tab.id);
+  }
+
+  // ───────────────────────────── split view ─────────────────────────────
+  splitWith(id: number): void {
+    const a = this.active, b = this.tabs.find(t => t.id === id);
+    if (!a || !b || a === b || a.spaceId !== b.spaceId) return;
+    this.split = { a: a.id, b: b.id, ratio: 0.5 };
+    this.wake(b);
+    this.layout(); this.pushState();
+  }
+
+  unsplit(): void { this.split = undefined; this.layout(); this.pushState(); }
+
   // ───────────────────────────── keyboard ─────────────────────────────
-  private onInput(e: Electron.Event, i: Input): void {
+  private onInput(e: Electron.Event, i: Input, src?: WebContents): void {
     if (i.type !== 'keyDown') return;
+    if (this.glance && src === this.glance.view.webContents) {
+      if (i.key === 'Escape') { e.preventDefault(); this.closeGlance(); return; }
+      if ((i.control || i.meta) && i.key === 'Enter') { e.preventDefault(); this.promoteGlance(i.shift); return; }
+    }
     const mod = i.control || i.meta;
     const k = i.key.toLowerCase();
     const run = (fn: () => void) => { e.preventDefault(); fn(); };
@@ -400,6 +520,11 @@ export class Browser {
     if (mod && i.shift && k === 'g') return run(() => cmd('graph'));
     if (mod && i.shift && k === 's') return run(() => cmd('security'));
     if (mod && k === '\\') return run(() => this.toggleCompact());
+    if (mod && i.shift && k === 'e') return run(() => {
+      if (this.split) return this.unsplit();
+      const ts = this.spaceTabs(); const i2 = ts.findIndex(t => t.id === this.active?.id); const other = ts[i2 + 1] ?? ts[i2 - 1];
+      if (other) this.splitWith(other.id);
+    });
     if ((mod && k === 'r') || k === 'f5') return run(() => (i.shift ? wc?.reloadIgnoringCache() : wc?.reload()));
     if (i.alt && k === 'arrowleft') return run(() => wc?.navigationHistory.goBack());
     if (i.alt && k === 'arrowright') return run(() => wc?.navigationHistory.goForward());
@@ -421,6 +546,7 @@ export class Browser {
 
   // ───────────────────────────── spaces ─────────────────────────────
   switchSpace(id: string): void {
+    this.closeGlance();
     if (!this.saved.data.spaces.some(s => s.id === id)) return;
     this.saved.data.activeSpaceId = id;
     const a = this.active ?? this.spaceTabs(id)[0];
@@ -469,6 +595,8 @@ export class Browser {
       locked: this.lockedKeys(),
       organization: this.policy.organization,
       shield: { ready: !!this.shield.blocker, total: this.shield.totalBlocked },
+      split: this.split,
+      glanceOpen: !!this.glance,
       maximized: this.win.isMaximized(),
       platform: process.platform,
     };
@@ -499,11 +627,17 @@ export class Browser {
   /** Dev-only: drive the UI through its overlays and save screenshots (ARBOR_SELFTEST=<dir>). */
   async selfTest(dir: string): Promise<void> {
     const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
+    // Saves the UI layer plus every visible page with its bounds; scripts/composite.sh stitches them into one image.
     const shot = async (name: string) => {
-      const img = await this.ui.webContents.capturePage();
-      fs.writeFileSync(path.join(dir, `${name}.png`), img.toPNG());
-      const page = this.active?.view?.webContents;
-      if (page && !this.overlay) fs.writeFileSync(path.join(dir, `${name}-page.png`), (await page.capturePage()).toPNG());
+      await wait(150);
+      const layers: { file: string; rect: Electron.Rectangle }[] = [];
+      const save = async (wc: WebContents, file: string, rect: Electron.Rectangle) => {
+        fs.writeFileSync(path.join(dir, file), (await wc.capturePage()).toPNG()); layers.push({ file, rect });
+      };
+      await save(this.ui.webContents, `${name}.ui.png`, this.ui.getBounds());
+      for (const [i, t] of this.tabs.entries()) if (t.view?.getVisible()) await save(t.view.webContents, `${name}.p${i}.png`, t.view.getBounds());
+      if (this.glance?.view.getVisible()) await save(this.glance.view.webContents, `${name}.glance.png`, this.glance.view.getBounds());
+      fs.writeFileSync(path.join(dir, `${name}.json`), JSON.stringify({ scale: screen.getPrimaryDisplay().scaleFactor, layers }));
     };
     const ui = (c: string) => this.ui.webContents.send('command', c);
     await wait(4000);
@@ -516,6 +650,10 @@ export class Browser {
     ui('palette'); await wait(800); await shot('3-palette');
     ui('graph'); await wait(3500); await shot('4-graph');
     ui('graph'); await wait(500);
+    // Glance: preview a link, then promote it into a split view beside the current page.
+    await this.openGlance('https://en.wikipedia.org/wiki/Mycorrhizal_network', this.active!); await wait(3500); await shot('6-glance');
+    this.promoteGlance(true); await wait(1500); await shot('7-split');
+    this.unsplit();
     this.navigate('https://paypa1-secure-login.com/'); await wait(2500); await shot('5-phish');
     console.log('[selftest] done');
     app.quit();
@@ -582,6 +720,11 @@ export class Browser {
         for (const t of data.tabs ?? []) if (/^https?:/.test(t.url)) this.newTab(t.url, { ...t, background: true, sleeping: true });
         this.persist(); this.pushState();
       },
+      glanceClose: () => this.closeGlance(),
+      glancePromote: (split?: boolean) => this.promoteGlance(!!split),
+      splitWith: (id: number) => this.splitWith(id),
+      unsplit: () => this.unsplit(),
+      setSplitRatio: (r: number) => { if (this.split) { this.split.ratio = Math.min(0.8, Math.max(0.2, r)); this.layout(); } },
       setOverlay: (on: boolean) => { this.overlay = on; this.layout(); if (!on) this.active?.view?.webContents.focus(); },
       setTopInset: (px: number) => { this.topInset = Math.max(0, Math.min(200, px)); this.layout(); },
       setPeek: (on: boolean) => { this.peek = on; this.layout(); },

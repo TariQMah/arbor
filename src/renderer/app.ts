@@ -11,6 +11,7 @@ interface TabInfo {
 interface State {
   spaces: Space[]; activeSpaceId: string; activeTabId?: number; tabs: TabInfo[];
   settings: { httpsOnly: boolean; blockTrackers: boolean; phishingProtection: boolean; searchEngine: string; compact: boolean; siteAllowlist: string[]; httpsExceptions: string[] };
+  split?: { a: number; b: number; ratio: number }; glanceOpen: boolean;
   locked: string[]; organization?: string; shield: { ready: boolean; total: number }; maximized: boolean; platform: string;
 }
 interface PermissionPrompt { id: number; origin: string; permission: string; detail: string }
@@ -35,6 +36,7 @@ const P: Record<string, string> = {
   command: '<path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 0 0 0-6z"/>',
   sidebar: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/>',
   speaker: '<path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/>', muted: '<path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M22 9l-6 6M16 9l6 6"/>',
+  split: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/>',
   tree: '<path d="M12 22v-7"/><path d="M12 15l-4-4M12 13l4-4"/><circle cx="12" cy="6" r="4"/>',
 };
 const icon = (n: string) => `<svg viewBox="0 0 24 24">${P[n]}</svg>`;
@@ -62,6 +64,7 @@ $('#open-palette').innerHTML = icon('command');
 $('#toggle-compact').innerHTML = icon('sidebar');
 $('.logo').innerHTML = icon('tree');
 $('.shield-logo').innerHTML = icon('shield');
+$('#glance-close').innerHTML = icon('x');
 
 document.querySelectorAll<HTMLButtonElement>('[data-win]').forEach(b => b.onclick = () => api.call(b.dataset.win!));
 $('#back').onclick = () => api.call('back');
@@ -103,6 +106,7 @@ $<HTMLFormElement>('#urlform').onsubmit = e => {
 
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && overlay) { e.preventDefault(); closeOverlay(); }
+  else if (e.key === 'Escape' && S?.glanceOpen) { e.preventDefault(); api.call('glanceClose'); }
 });
 
 // ───────────────────────────── render ─────────────────────────────
@@ -151,8 +155,62 @@ function render() {
   $('#shieldcount').textContent = cnt ? (cnt > 999 ? `${Math.floor(cnt / 1000)}k` : String(cnt)) : '';
   $('#open-security').title = `Security Center (Ctrl+Shift+S)\n${S.shield.ready ? `${cnt} trackers blocked this session` : 'Loading blocklists…'}`;
   renderBanners();
+  renderSplitter();
   if (overlay === 'security') void renderSecurity();
 }
+
+// ───────────────────────────── split view divider ─────────────────────────────
+const splitter = $('#splitter');
+function paneGeometry() {
+  const left = S.settings.compact && !document.body.classList.contains('peek') ? 8 : 264;
+  const top = 8 + Math.max(0, lastInset);
+  return { left, top, width: innerWidth - left - 8, height: innerHeight - top - 8 };
+}
+function inSplit(id?: number) { return !!S.split && (id === S.split.a || id === S.split.b); }
+function renderSplitter() {
+  const show = !!S.split && inSplit(S.activeTabId) && !overlay && !S.glanceOpen;
+  splitter.classList.toggle('hidden', !show);
+  if (!show) return;
+  const g = paneGeometry();
+  const lw = Math.round((g.width - 8) * S.split!.ratio);
+  Object.assign(splitter.style, { left: `${g.left + lw}px`, top: `${g.top}px`, height: `${g.height}px` });
+}
+splitter.addEventListener('pointerdown', e => {
+  splitter.setPointerCapture(e.pointerId); splitter.classList.add('drag');
+  const move = (ev: PointerEvent) => {
+    const g = paneGeometry();
+    const r = Math.min(0.8, Math.max(0.2, (ev.clientX - g.left - 4) / (g.width - 8)));
+    S.split!.ratio = r; renderSplitter(); api.call('setSplitRatio', r);
+  };
+  const up = () => { splitter.classList.remove('drag'); splitter.removeEventListener('pointermove', move); };
+  splitter.addEventListener('pointermove', move);
+  splitter.addEventListener('pointerup', up, { once: true });
+});
+splitter.addEventListener('dblclick', () => api.call('setSplitRatio', 0.5).then(() => { S.split!.ratio = 0.5; renderSplitter(); }));
+addEventListener('resize', () => S && renderSplitter());
+
+// ───────────────────────────── glance ─────────────────────────────
+interface GlanceMsg { open: boolean; backdrop?: string; rect?: { x: number; y: number; width: number; height: number }; url?: string; title?: string; favicon?: string; loading?: boolean }
+api.on('glance', (m: GlanceMsg) => {
+  $('#glance').classList.toggle('hidden', !m.open);
+  if (!m.open) { renderSplitter(); return; }
+  if (m.backdrop !== undefined) $<HTMLImageElement>('#glance-bg').src = m.backdrop || '';
+  const bar = $('#glance-bar');
+  if (m.rect) Object.assign(bar.style, { left: `${m.rect.x}px`, top: `${m.rect.y - 50}px`, width: `${m.rect.width}px` });
+  let host = ''; try { host = new URL(m.url ?? '').host.replace(/^www\./, ''); } catch { /* */ }
+  $('#glance-title').textContent = m.loading && !m.title ? 'Loading…' : m.title || host;
+  $('#glance-url').textContent = m.url ?? '';
+  const fav = $('#glance-fav');
+  fav.replaceChildren();
+  if (m.loading) { const s = document.createElement('span'); s.className = 'spin'; fav.append(s); }
+  else if (m.favicon) { const i = document.createElement('img'); i.src = m.favicon; i.className = 'fav'; fav.append(i); }
+  else fav.textContent = (host[0] ?? '•').toUpperCase();
+  splitter.classList.add('hidden');
+});
+$('#glance').addEventListener('mousedown', e => { if (e.target === e.currentTarget || e.target === $('#glance-bg')) api.call('glanceClose'); });
+$('#glance-close').onclick = () => api.call('glanceClose');
+$('#glance-promote').onclick = () => api.call('glancePromote', false);
+$('#glance-split').onclick = () => api.call('glancePromote', true);
 
 function favEl(t: TabInfo): HTMLElement {
   if (t.loading) { const s = document.createElement('span'); s.className = 'spin'; return s; }
@@ -189,13 +247,14 @@ function renderTabs(tabs: TabInfo[]) {
   const root = $('#tabs');
   root.replaceChildren(...tabs.map(t => {
     const el = document.createElement('div');
-    el.className = `tab${t.id === S.activeTabId ? ' active' : ''}${t.sleeping ? ' sleeping' : ''}`;
+    el.className = `tab${t.id === S.activeTabId ? ' active' : ''}${t.sleeping ? ' sleeping' : ''}${inSplit(t.id) ? ' insplit' : ''}`;
     el.draggable = true;
     el.title = `${t.title}\n${t.url}${t.sleeping ? '\n(sleeping, will reload when opened)' : ''}`;
     el.append(favEl(t));
     const title = document.createElement('span'); title.className = 'title'; title.textContent = t.title;
     el.append(title);
     if (t.risk?.level === 'danger') { const d = document.createElement('span'); d.className = 'riskdot'; el.append(d); }
+    if (inSplit(t.id)) { const m = document.createElement('span'); m.className = 'splitmark'; m.innerHTML = icon('split'); m.title = 'In split view'; el.append(m); }
     if (t.audible || t.muted) {
       const snd = document.createElement('button'); snd.className = 'snd'; snd.innerHTML = icon(t.muted ? 'muted' : 'speaker');
       snd.onclick = e => { e.stopPropagation(); api.call('toggleMute', t.id); };
@@ -252,6 +311,8 @@ function tabMenu(t: TabInfo, e: MouseEvent) {
   item(t.pinned ? 'Unpin tab' : 'Pin tab', () => api.call('togglePin', t.id));
   item(t.muted ? 'Unmute' : 'Mute', () => api.call('toggleMute', t.id));
   if (!t.sleeping && t.id !== S.activeTabId) item('Put tab to sleep', () => api.call('sleepTab', t.id));
+  if (inSplit(t.id)) item('Exit split view', () => api.call('unsplit'));
+  else if (t.id !== S.activeTabId) item('Split view with current tab', () => api.call('splitWith', t.id));
   item('Copy link', () => navigator.clipboard.writeText(t.url));
   for (const s of S.spaces) if (s.id !== t.spaceId) item(`Move to ${s.icon} ${s.name}`, () => api.call('moveTabToSpace', t.id, s.id));
   item('Close tab', () => api.call('closeTab', t.id));
@@ -319,12 +380,14 @@ function showOverlay(name: NonNullable<typeof overlay>) {
   for (const id of ['palette', 'graph', 'security', 'dialog']) $(`#${id}`).classList.toggle('hidden', id !== name);
   if (overlay !== name) api.call('setOverlay', true);
   overlay = name;
+  splitter.classList.add('hidden');
 }
 function closeOverlay() {
   for (const id of ['palette', 'graph', 'security', 'dialog']) $(`#${id}`).classList.add('hidden');
   graph?.stop();
   overlay = null;
   api.call('setOverlay', false);
+  renderSplitter();
 }
 
 // Command palette
@@ -336,6 +399,7 @@ const COMMANDS: [string, string, () => void][] = [
   ['Check a password for breaches', '', () => openSecurity('breach')],
   ['Review site permissions', '', () => openSecurity('permissions')],
   ['Toggle compact mode', 'Ctrl+\\', () => api.call('toggleCompact')],
+  ['Split view with next tab / exit split', 'Ctrl+Shift+E', () => { if (S.split) api.call('unsplit'); else { const ts = S.tabs.filter(x => x.spaceId === S.activeSpaceId); const i = ts.findIndex(x => x.id === S.activeTabId); const o = ts[i + 1] ?? ts[i - 1]; if (o) api.call('splitWith', o.id); } }],
   ['New space', '', () => spaceDialog()],
   ['Export spaces', '', () => api.call('exportSpaces')],
   ['Import spaces', '', () => api.call('importSpaces')],

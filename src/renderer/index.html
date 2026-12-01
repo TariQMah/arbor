@@ -40,6 +40,17 @@
   </aside>
 
   <section id="banners"></section>
+  <div id="splitter" class="hidden" title="Drag to resize"></div>
+  <div id="glance" class="hidden">
+    <img id="glance-bg" alt="">
+    <div id="glance-bar">
+      <span id="glance-fav" class="fav"></span>
+      <span class="gtext"><b id="glance-title"></b><span id="glance-url"></span></span>
+      <button class="btn" id="glance-split" title="Open beside this page (Ctrl+Shift+Enter)">Split</button>
+      <button class="btn primary" id="glance-promote" title="Ctrl+Enter">Open as tab</button>
+      <button class="icon" id="glance-close" title="Close (Esc)"></button>
+    </div>
+  </div>
 
   <!-- Overlays (the active page is hidden while one is open) -->
   <div id="palette" class="overlay modal-wrap hidden">

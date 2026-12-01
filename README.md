@@ -38,6 +38,11 @@ One panel for everyday users and for IT.
 
 <p align="center"><img src="docs/screenshots/phishing-block.png" width="49%" alt="Phishing block"> <img src="docs/screenshots/security-center.png" width="49%" alt="Security Center"></p>
 
+### 👁️ Glance & Split View
+**Shift-click** any link, or right-click and choose *Open Link in Glance*, to preview it in a floating window over a dimmed snapshot of your page. Press `Ctrl+Enter` to promote it to a real tab without reloading (the most-upvoted Zen request), `Ctrl+Shift+Enter` to open it **side by side**, or `Esc` to dismiss. Split any two tabs with `Ctrl+Shift+E` and drag the divider to resize.
+
+<p align="center"><img src="docs/screenshots/glance.png" width="49%" alt="Glance preview"> <img src="docs/screenshots/split-view.png" width="49%" alt="Split view"></p>
+
 ### ✨ Zen-class UX
 Vertical tabs with pinned favicons, drag to reorder, **spaces** with emoji and color (the whole UI tints to match), **compact mode** (`Ctrl+\`, hover the left edge to peek), a **command palette** (`Ctrl+K`) over tabs, trail history and commands, **tab sleep** (idle tabs unload after 30 minutes; restored sessions load lazily), find in page, audio indicators and mute, and space export/import.
 
@@ -59,6 +64,8 @@ chmod +x Arbor-0.1.0-beta-x86_64.AppImage
 | `Ctrl \` | compact mode | `Ctrl F` | find in page |
 | `Ctrl 1–9` | jump to tab | `Ctrl Alt 1–9` | switch space |
 | `Ctrl Tab` | next tab | `Alt ← / →` | back / forward |
+| `Shift click` | Glance a link | `Ctrl Enter` / `Ctrl Shift Enter` | Glance → tab / split |
+| `Ctrl Shift E` | split view on/off | `Esc` | close Glance |
 
 ## Architecture
 
@@ -106,12 +113,13 @@ npm start          # build + run
 npm test           # phishing-detector unit tests
 npm run typecheck
 npm run dist       # AppImage → release/
-ARBOR_SELFTEST=/tmp/arbor-shots npm start   # scripted UI run + screenshots, throwaway profile
+ARBOR_SELFTEST=/tmp/arbor-shots npm start   # scripted UI run in a throwaway profile
+scripts/composite.sh /tmp/arbor-shots        # stitch captured layers into full-window screenshots
 ```
 
 ## Roadmap
 
-- **v0.2:** split view, Glance (link preview with promote-to-tab), editable shortcuts, saved trails, policy-managed extension allowlist
+- **v0.2:** ~~split view~~ ✅, ~~Glance~~ ✅, editable shortcuts, saved trails, policy-managed extension allowlist
 - **v0.3:** Chrome extension loading, Windows and macOS builds, auto-update, saved-trail library
 - **Later:** end-to-end encrypted sync, shareable trails
 
