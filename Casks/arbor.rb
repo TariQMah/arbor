@@ -5,9 +5,9 @@
 cask "arbor" do
   arch arm: "arm64", intel: "x64"
 
-  version "0.5.0-beta"
-  sha256 arm:   "0000000000000000000000000000000000000000000000000000000000000000",
-         intel: "0000000000000000000000000000000000000000000000000000000000000000"
+  version "0.6.0-beta"
+  sha256 arm:   "87b567bffd041828d71523c798e04fe3bc429d7c77817dab8d6b4e3e8b69830b",
+         intel: "565efe3b64572806a1c25e896a4bf73fc85c78be16684ce8ffbb6451b990748b"
 
   url "https://github.com/adityaaravind/arbor/releases/download/v#{version}/Arbor-#{version}-#{arch}.dmg"
   name "Arbor"
