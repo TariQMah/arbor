@@ -1,6 +1,7 @@
 import { TrailGraph, timeAgo, type GNodeIn, type GEdgeIn } from './graph';
 import { accelFrom, formatAccel } from '../shared/accel';
 import { statusText, type UpdateStatus } from '../shared/update';
+import { ICONS, SPACE_ICONS } from './icons';
 
 // ───────────────────────────── bridge types ─────────────────────────────
 interface Space { id: string; name: string; color: string; icon: string }
@@ -25,24 +26,9 @@ const api = window.arbor;
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
 
 // ───────────────────────────── icons ─────────────────────────────
-const P: Record<string, string> = {
-  back: '<path d="M15 18l-6-6 6-6"/>', forward: '<path d="M9 18l6-6-6-6"/>',
-  reload: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>', stop: '<path d="M18 6L6 18M6 6l12 12"/>',
-  plus: '<path d="M12 5v14M5 12h14"/>', x: '<path d="M18 6L6 18M6 6l12 12"/>',
-  graph: '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="8" r="2.5"/><circle cx="9" cy="18" r="2.5"/><path d="M8 7.5l7.6 1M7 8.3l1.6 7.4M16.5 10l-5.8 6.3"/>',
-  shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
-  shieldOk: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/>',
-  lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
-  unlock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.5-2"/>',
-  alert: '<path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>',
-  leaf: '<path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.5 19 2c1 2 2 4.2 2 8 0 5.5-4.8 10-10 10z"/><path d="M2 21c0-3 1.9-5.4 5.1-6"/>',
-  command: '<path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 0 0 0-6z"/>',
-  sidebar: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/>',
-  speaker: '<path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/>', muted: '<path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M22 9l-6 6M16 9l6 6"/>',
-  split: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/>',
-  tree: '<path d="M12 22v-7"/><path d="M12 15l-4-4M12 13l4-4"/><circle cx="12" cy="6" r="4"/>',
-};
-const icon = (n: string) => `<svg viewBox="0 0 24 24">${P[n]}</svg>`;
+const icon = (name: string) => `<svg viewBox="0 0 24 24" class="i">${ICONS[name] ?? ''}</svg>`;
+/** Arbor's own mark (the tree). Used for the logo only; everything else uses the Lucide set. */
+const ARBOR_MARK = '<svg viewBox="0 0 24 24" class="mark"><path d="M12 22v-7"/><path d="M12 15l-4-4M12 13l4-4"/><circle cx="12" cy="6" r="4"/></svg>';
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 
 // ───────────────────────────── state ─────────────────────────────
@@ -58,17 +44,20 @@ const activeTab = () => S?.tabs.find(t => t.id === S.activeTabId);
 const spaceColor = (id: string) => S.spaces.find(s => s.id === id)?.color ?? '#888';
 
 // ───────────────────────────── static wiring ─────────────────────────────
-$('#back').innerHTML = icon('back');
-$('#forward').innerHTML = icon('forward');
-$('#reload').innerHTML = icon('reload');
+$('#back').innerHTML = icon('arrow-left');
+$('#forward').innerHTML = icon('arrow-right');
+$('#reload').innerHTML = icon('rotate-cw');
+$('#reveal').innerHTML = icon('panel-left');
 $('#newtab .ic').innerHTML = icon('plus');
-$('#open-graph').innerHTML = icon('graph');
-$('#open-security').insertAdjacentHTML('afterbegin', icon('shieldOk'));
+$('#open-graph').innerHTML = icon('waypoints');
+$('#open-security').insertAdjacentHTML('afterbegin', icon('shield-check'));
 $('#open-palette').innerHTML = icon('command');
-$('#toggle-compact').innerHTML = icon('sidebar');
-$('.logo').innerHTML = icon('tree');
+$('#toggle-compact').innerHTML = icon('panel-left');
+$('.logo').innerHTML = ARBOR_MARK;
 $('.shield-logo').innerHTML = icon('shield');
 $('#glance-close').innerHTML = icon('x');
+$('#graph-close').innerHTML = icon('x');
+$('#sec-close').innerHTML = icon('x');
 
 document.querySelectorAll<HTMLButtonElement>('[data-win]').forEach(b => b.onclick = () => api.call(b.dataset.win!));
 $('#back').onclick = () => api.call('back');
@@ -80,7 +69,9 @@ $('#open-security').onclick = () => openSecurity('site');
 $('#siteshield').onclick = () => openSecurity('site');
 $('#open-palette').onclick = () => openPalette();
 $('#toggle-compact').onclick = () => api.call('toggleCompact');
-$('.topbar').addEventListener('dblclick', e => { if (e.target === e.currentTarget) api.call('maximize'); });
+$('#reveal').onclick = () => api.call('toggleCompact');
+$('#toolbar').addEventListener('dblclick', e => { if (e.target === e.currentTarget) api.call('maximize'); });
+$('.sbhead').addEventListener('dblclick', e => { if (e.target === e.currentTarget) api.call('maximize'); });
 
 // Compact mode: hovering the left edge peeks the sidebar.
 $('#edge').addEventListener('mouseenter', () => { document.body.classList.add('peek'); api.call('setPeek', true); });
@@ -94,11 +85,23 @@ const urlInput = $<HTMLInputElement>('#url');
 function focusUrl() { urlInput.focus(); urlInput.select(); }
 function displayUrl(u?: string) {
   if (!u || u.startsWith(NEWTAB)) return '';
-  if (u.startsWith('arbor://pages/warning')) return `⚠ ${new URL(u).searchParams.get('host') ?? ''}`;
+  if (u.startsWith('arbor://pages/warning')) return new URL(u).searchParams.get('host') ?? '';
   try { const x = new URL(u); return x.protocol.startsWith('http') ? x.host.replace(/^www\./, '') + (x.pathname !== '/' ? x.pathname : '') : u; } catch { return u; }
 }
+/** The unfocused address: host in full colour, path and query dimmed, no scheme and no www. */
+function prettyHtml(u?: string): string {
+  if (!u) return '';
+  if (u.startsWith(NEWTAB)) return '<b>New tab</b>';
+  if (u.startsWith('arbor://')) return `<b>${esc(displayUrl(u))}</b>`;
+  try {
+    const x = new URL(u);
+    if (!x.protocol.startsWith('http')) return esc(u);
+    const rest = (x.pathname === '/' ? '' : x.pathname) + x.search + x.hash;
+    return `<b>${esc(x.host.replace(/^www\./, ''))}</b>${esc(rest)}`;
+  } catch { return esc(u); }
+}
 urlInput.addEventListener('focus', () => { const t = activeTab(); urlInput.value = t && !t.url.startsWith(NEWTAB) ? t.url : ''; urlInput.select(); });
-urlInput.addEventListener('blur', () => { urlInput.value = displayUrl(activeTab()?.url); });
+urlInput.addEventListener('blur', () => { urlInput.value = displayUrl(activeTab()?.url); $('#urlpretty').innerHTML = prettyHtml(activeTab()?.url); });
 urlInput.addEventListener('keydown', e => { if (e.key === 'Escape') { urlInput.blur(); api.call('focusPage'); } });
 $<HTMLFormElement>('#urlform').onsubmit = e => {
   e.preventDefault();
@@ -142,21 +145,25 @@ function render() {
   const space = S.spaces.find(s => s.id === S.activeSpaceId);
   document.documentElement.style.setProperty('--space', space?.color ?? '#6fbf73');
   document.body.classList.toggle('compact', S.settings.compact);
+  document.body.classList.toggle('mac', S.platform === 'darwin');
+  const sn = $('#spacename');
+  sn.innerHTML = space ? `${icon(space.icon)}<span>${esc(space.name)}</span>` : '';
   if (!S.settings.compact) document.body.classList.remove('peek');
 
   const t = activeTab();
   $<HTMLButtonElement>('#back').disabled = !t?.canGoBack;
   $<HTMLButtonElement>('#forward').disabled = !t?.canGoForward;
-  $('#reload').innerHTML = icon(t?.loading ? 'stop' : 'reload');
+  $('#reload').innerHTML = icon(t?.loading ? 'x' : 'rotate-cw');
   if (document.activeElement !== urlInput) urlInput.value = displayUrl(t?.url);
+  $('#urlpretty').innerHTML = prettyHtml(t?.url);
 
   // Site indicator
   const ind = $('#siteshield');
-  let cls = 'internal', ic = 'leaf', tip = 'Arbor page';
+  let cls = 'internal', ic = 'globe', tip = 'Arbor page';
   if (t && /^https?:/.test(t.url)) {
-    if (t.risk?.level === 'danger') { cls = 'danger'; ic = 'alert'; tip = 'Dangerous site'; }
-    else if (!t.url.startsWith('https:')) { cls = 'insecure'; ic = 'unlock'; tip = 'Not secure (HTTP)'; }
-    else if (t.risk?.level === 'caution') { cls = 'caution'; ic = 'alert'; tip = 'Be careful on this site'; }
+    if (t.risk?.level === 'danger') { cls = 'danger'; ic = 'triangle-alert'; tip = 'Dangerous site'; }
+    else if (!t.url.startsWith('https:')) { cls = 'insecure'; ic = 'lock-open'; tip = 'Not secure (HTTP)'; }
+    else if (t.risk?.level === 'caution') { cls = 'caution'; ic = 'triangle-alert'; tip = 'Be careful on this site'; }
     else { cls = ''; ic = 'lock'; tip = `Secure · ${t.blocked} trackers blocked`; }
   }
   ind.className = `site-ind ${cls}`; ind.innerHTML = icon(ic); ind.title = tip;
@@ -194,7 +201,7 @@ function renderUpdatePill() {
 const splitter = $('#splitter');
 function paneGeometry() {
   const left = S.settings.compact && !document.body.classList.contains('peek') ? 8 : 264;
-  const top = 8 + Math.max(0, lastInset);
+  const top = 44 + Math.max(0, lastInset);
   return { left, top, width: innerWidth - left - 8, height: innerHeight - top - 8 };
 }
 function inSplit(id?: number) { return !!S.split && (id === S.split.a || id === S.split.b); }
@@ -254,7 +261,7 @@ function favEl(t: TabInfo): HTMLElement {
 function letterFav(t: TabInfo): HTMLElement {
   const s = document.createElement('span'); s.className = 'fav';
   let h = ''; try { h = new URL(t.url).hostname.replace(/^www\./, ''); } catch { /* */ }
-  s.textContent = t.url.startsWith(NEWTAB) ? '✦' : (h[0] ?? '•').toUpperCase();
+  if (t.url.startsWith(NEWTAB)) s.innerHTML = icon('sprout'); else s.textContent = (h[0] ?? '•').toUpperCase();
   s.style.background = t.url.startsWith(NEWTAB) ? 'var(--bg3)' : `hsl(${[...h].reduce((a, c) => a + c.charCodeAt(0), 0) % 360} 45% 40%)`;
   return s;
 }
@@ -285,9 +292,9 @@ function renderTabs(tabs: TabInfo[]) {
     const title = document.createElement('span'); title.className = 'title'; title.textContent = t.title;
     el.append(title);
     if (t.risk?.level === 'danger') { const d = document.createElement('span'); d.className = 'riskdot'; el.append(d); }
-    if (inSplit(t.id)) { const m = document.createElement('span'); m.className = 'splitmark'; m.innerHTML = icon('split'); m.title = 'In split view'; el.append(m); }
+    if (inSplit(t.id)) { const m = document.createElement('span'); m.className = 'splitmark'; m.innerHTML = icon('columns-2'); m.title = 'In split view'; el.append(m); }
     if (t.audible || t.muted) {
-      const snd = document.createElement('button'); snd.className = 'snd'; snd.innerHTML = icon(t.muted ? 'muted' : 'speaker');
+      const snd = document.createElement('button'); snd.className = 'snd'; snd.innerHTML = icon(t.muted ? 'volume-x' : 'volume-2');
       snd.onclick = e => { e.stopPropagation(); api.call('toggleMute', t.id); };
       el.append(snd);
     }
@@ -342,7 +349,7 @@ function renderSpaces() {
     const b = document.createElement('button');
     b.className = `space${s.id === S.activeSpaceId ? ' on' : ''}`;
     b.style.setProperty('--c', s.color);
-    b.textContent = s.icon;
+    b.innerHTML = icon(s.icon);
     b.title = `${s.name}  (Ctrl+Alt+${i + 1})\nRight-click to edit · drop a tab here to move it`;
     b.onclick = () => api.call('switchSpace', s.id);
     b.oncontextmenu = e => { e.preventDefault(); spaceDialog(s); };
@@ -352,7 +359,7 @@ function renderSpaces() {
     return b;
   });
   const add = document.createElement('button');
-  add.className = 'space add'; add.textContent = '+'; add.title = 'New space';
+  add.className = 'space add'; add.innerHTML = icon('plus'); add.title = 'New space';
   add.onclick = () => spaceDialog();
   root.replaceChildren(...items, add);
 }
@@ -373,7 +380,7 @@ function tabMenu(t: TabInfo, e: MouseEvent) {
   if (inSplit(t.id)) item('Exit split view', () => api.call('unsplit'));
   else if (t.id !== S.activeTabId) item('Split view with current tab', () => api.call('splitWith', t.id));
   item('Copy link', () => navigator.clipboard.writeText(t.url));
-  for (const s of S.spaces) if (s.id !== t.spaceId) item(`Move to ${s.icon} ${s.name}`, () => api.call('moveTabToSpace', t.id, s.id));
+  for (const s of S.spaces) if (s.id !== t.spaceId) item(`Move to ${s.name}`, () => api.call('moveTabToSpace', t.id, s.id));
   item('Close tab', () => api.call('closeTab', t.id));
   document.body.append(m);
   menuEl = m;
@@ -393,7 +400,7 @@ function renderBanners() {
   };
   if (t?.warning?.kind === 'danger') {
     const r = t.warning.risk;
-    mk('danger', `${icon('alert')} <b>Arbor blocked a likely phishing site:</b> ${esc(r.displayHost)}${r.imitates ? ` imitates <b>${esc(r.imitates)}</b>` : ''}`,
+    mk('danger', `${icon('triangle-alert')} <b>Arbor blocked a likely phishing site:</b> ${esc(r.displayHost)}${r.imitates ? ` imitates <b>${esc(r.imitates)}</b>` : ''}`,
       [['Go back to safety', 'primary', () => api.call('goBackFromWarning')], ['Proceed anyway', '', () => api.call('proceedAnyway')]]);
   }
   if (t?.warning?.kind === 'https-failed') {
@@ -414,8 +421,8 @@ function renderBanners() {
   if (find.open) {
     const b = document.createElement('div'); b.className = 'banner';
     b.innerHTML = `<input class="find" id="find-input" placeholder="Find in page" spellcheck="false"><span class="muted">${find.text ? `${find.active}/${find.matches}` : ''}</span><span style="flex:1"></span>`;
-    const prev = document.createElement('button'); prev.className = 'icon'; prev.innerHTML = icon('back'); prev.onclick = () => api.call('find', find.text, false, true);
-    const next = document.createElement('button'); next.className = 'icon'; next.innerHTML = icon('forward'); next.onclick = () => api.call('find', find.text, true, true);
+    const prev = document.createElement('button'); prev.className = 'icon'; prev.innerHTML = icon('chevron-down').replace('class="i"', 'class="i flip"'); prev.onclick = () => api.call('find', find.text, false, true);
+    const next = document.createElement('button'); next.className = 'icon'; next.innerHTML = icon('chevron-down'); next.onclick = () => api.call('find', find.text, true, true);
     const close = document.createElement('button'); close.className = 'icon'; close.innerHTML = icon('x'); close.onclick = closeFind;
     b.append(prev, next, close);
     const old = document.getElementById('find-input') as HTMLInputElement | null;
@@ -454,7 +461,7 @@ function closeOverlay() {
 }
 
 // Command palette
-type PItem = { label: string; sub?: string; fav?: string; run: () => void };
+type PItem = { label: string; sub?: string; fav?: string; icon?: string; kbd?: string; run: () => void };
 // [label, command id (for the live shortcut hint; '' if none), action]
 const COMMANDS: [string, string, () => void][] = [
   ['New tab', 'newTab', () => { api.call('newTab'); focusUrl(); }],
@@ -489,12 +496,12 @@ async function updatePalette() {
   const q = pInput.value.trim();
   const r = await api.call<{ tabs: { id: number; title: string; url: string; favicon?: string; spaceId: string }[]; history: GNodeIn[] }>('palette', q);
   const items: (PItem & { group: string })[] = [];
-  if (q) items.push({ group: 'Go', label: `${/\s/.test(q) || !q.includes('.') ? 'Search for' : 'Open'} “${q}”`, run: () => api.call('newTab', q) });
+  if (q) items.push({ group: 'Go', label: `${/\s/.test(q) || !q.includes('.') ? 'Search for' : 'Open'} “${q}”`, icon: 'search', run: () => api.call('newTab', q) });
   for (const t of r.tabs) items.push({ group: 'Open tabs', label: t.title, sub: t.url, fav: t.favicon, run: () => api.call('activateTab', t.id) });
-  for (const h of r.history.filter(h => !r.tabs.some(t => t.url === h.url))) items.push({ group: 'From your trail', label: h.title, sub: h.url, fav: h.favicon, run: () => api.call('openUrl', h.url) });
+  for (const h of r.history.filter(h => !r.tabs.some(t => t.url === h.url))) items.push({ group: 'From your trail', label: h.title, sub: h.url, fav: h.favicon, icon: 'globe', run: () => api.call('openUrl', h.url) });
   const trails = (await api.call<TrailSummary[]>('listTrails')).filter(t => !q || t.name.toLowerCase().includes(q.toLowerCase())).slice(0, 5);
-  for (const t of trails) items.push({ group: 'Saved trails', label: `🧭 ${t.name}`, sub: `${t.count} pages`, run: () => void api.call('reopenTrail', t.id) });
-  for (const [label, id, run] of COMMANDS) if (!q || label.toLowerCase().includes(q.toLowerCase())) items.push({ group: 'Commands', label, sub: hintFor(id), run });
+  for (const t of trails) items.push({ group: 'Saved trails', label: t.name, icon: 'bookmark', sub: `${t.count} pages`, run: () => void api.call('reopenTrail', t.id) });
+  for (const [label, id, run] of COMMANDS) if (!q || label.toLowerCase().includes(q.toLowerCase())) items.push({ group: 'Commands', label, kbd: hintFor(id), run });
   pItems = items; pSel = 0; drawPalette(items);
 }
 function drawPalette(items = pItems as (PItem & { group?: string })[]) {
@@ -504,7 +511,7 @@ function drawPalette(items = pItems as (PItem & { group?: string })[]) {
   items.forEach((it, i) => {
     if (it.group && it.group !== g) { g = it.group; const h = document.createElement('div'); h.className = 'pr-group'; h.textContent = g; root.append(h); }
     const row = document.createElement('div'); row.className = `pr${i === pSel ? ' sel' : ''}`;
-    row.innerHTML = `${it.fav ? `<img class="fav" src="${esc(it.fav)}">` : '<span class="fav">↵</span>'}<span class="t">${esc(it.label)}</span>${it.sub ? `<span class="u">${esc(it.sub)}</span>` : ''}`;
+    row.innerHTML = `${it.fav ? `<img class="fav" src="${esc(it.fav)}">` : (it.icon ? icon(it.icon) : '<span class="noicon"></span>')}<span class="t">${esc(it.label)}</span>${it.sub ? `<span class="u">${esc(it.sub)}</span>` : ''}${it.kbd ? `<kbd>${esc(it.kbd)}</kbd>` : ''}`;
     row.onmouseenter = () => { pSel = i; root.querySelectorAll('.pr').forEach((r, j) => r.classList.toggle('sel', j === i)); };
     row.onclick = () => runP(it);
     root.append(row);
@@ -560,8 +567,9 @@ async function renderTrails() {
   const list = await api.call<TrailSummary[]>('listTrails');
   if (!trailsOpen) return;
   const panel = $('#trails-panel');
-  panel.innerHTML = `<h3>Saved trails</h3>${trailNotice ? `<div class="trails-notice">${esc(trailNotice)}</div>` : ''}${list.length ? '' :
-    '<p class="muted">Right-click any page in the graph and choose “Save trail from here” to keep a research path.</p>'}`;
+  panel.innerHTML = `<h3>Saved trails</h3><div class="trails-body">${trailNotice ? `<div class="trails-notice">${esc(trailNotice)}</div>` : ''}${list.length ? '' :
+    '<p class="muted">Right-click any page in the graph and choose “Save trail from here” to keep a research path.</p>'}</div>`;
+  const body = panel.querySelector<HTMLElement>('.trails-body')!;
   for (const t of list) {
     const card = document.createElement('div');
     card.className = 'trail-card';
@@ -588,7 +596,7 @@ async function renderTrails() {
       trailNotice = '';
       void renderTrails();
     };
-    panel.append(card);
+    body.append(card);
   }
 }
 
@@ -673,16 +681,16 @@ async function renderSecurity() {
   if (secTab === 'site') {
     const web = /^https?:/.test(r.url);
     body.innerHTML = `<div class="sec-grid">
-      <div class="card"><h3>Shield score</h3>
-        <div class="grade"><div class="g ${r.grade}">${r.grade}</div><div><div class="big">${web ? esc(r.risk?.displayHost ?? r.host) : 'Arbor page'}</div>
-        <div class="muted">${web ? (r.https ? 'Encrypted connection (HTTPS)' : 'Not encrypted (HTTP)') : ''}</div></div></div>
+      <div class="sec"><h3>Shield score</h3>
+        <div class="grade"><div class="g ${r.grade}">${r.grade}</div><div><div class="host">${web ? esc(r.risk?.displayHost ?? r.host) : 'Arbor page'}</div>
+        <div class="status">${web ? (r.https ? 'Encrypted connection (HTTPS)' : 'Not encrypted (HTTP)') : ''}</div></div></div>
         <ul class="notes">${r.notes.map(n => `<li>${esc(n)}</li>`).join('') || '<li>No issues found</li>'}</ul>
       </div>
-      <div class="card"><h3>Trackers blocked on this page</h3><div class="big">${r.blocked.count}</div>
+      <div class="sec"><h3>Trackers blocked on this page</h3><div class="big">${r.blocked.count}</div>
         <div class="trackers">${r.blocked.hosts.slice(0, 30).map(([h, n]) => `<div class="kv"><span>${esc(h)}</span><span>${n}</span></div>`).join('') || '<p class="muted">None on this page.</p>'}</div>
         ${web ? `<div class="kv"><span>Shield on this site</span><button class="toggle ${r.shieldOff ? '' : 'on'}" id="site-shield"></button></div>` : ''}
       </div>
-      <div class="card"><h3>Site permissions</h3>
+      <div class="sec"><h3>Site permissions</h3>
         ${Object.entries(r.sitePermissions).map(([p, d]) => `<div class="kv"><span>${esc(p)}</span><span><span class="pill ${d}">${d}</span> <button class="btn" data-revoke="${esc(p)}">Reset</button></span></div>`).join('') || '<p class="muted">This site has not asked for any permissions.</p>'}
       </div></div>`;
     body.querySelector('#site-shield')?.addEventListener('click', async () => { await api.call('toggleSiteShield', r.host); setTimeout(renderSecurity, 300); });
@@ -694,23 +702,23 @@ async function renderSecurity() {
         <button class="toggle ${(S.settings as unknown as Record<string, boolean>)[key] ? 'on' : ''} ${locked ? 'locked' : ''}" data-set="${key}"></button></div>`;
     };
     body.innerHTML = `${managed}<div class="sec-grid">
-      <div class="card"><h3>Protection</h3>
+      <div class="sec"><h3>Protection</h3>
         ${tg('blockTrackers', 'Block trackers & ads', 'Network-level blocking with EasyList/EasyPrivacy-class filter lists.')}
         ${tg('httpsOnly', 'HTTPS-only mode', 'Upgrade every connection to HTTPS; warn before falling back.')}
         ${tg('phishingProtection', 'Phishing & lookalike protection', 'On-device detection of typo-squats, homoglyphs and brand impersonation.')}
       </div>
-      <div class="card"><h3>This session</h3><div class="big">${r.totalBlocked.toLocaleString()}</div><p>trackers and ads blocked</p>
+      <div class="sec"><h3>This session</h3><div class="big">${r.totalBlocked.toLocaleString()}</div><p>trackers and ads blocked</p>
         <div class="kv"><span>Search engine</span><select id="engine" ${S.locked.includes('searchEngine') ? 'disabled' : ''}>${['duckduckgo', 'brave', 'startpage', 'google', 'bing'].map(e => `<option ${S.settings.searchEngine === e ? 'selected' : ''}>${e}</option>`).join('')}</select></div>
         <div class="kv"><span>HTTP exceptions</span><span>${S.settings.httpsExceptions.length}</span></div>
         <div class="kv"><span>Sites with shield off</span><span>${S.settings.siteAllowlist.length}</span></div>
       </div>
-      <div class="card"><h3>For IT &amp; admins</h3>
+      <div class="sec"><h3>For IT &amp; admins</h3>
         <p>Arbor reads <code>/etc/arbor/policies.json</code> and <code>~/.config/Arbor/policies.json</code>. Updates never overwrite them.</p>
         <div class="kv"><span>Active policy files</span><span>${r.policy.sources.length ? r.policy.sources.map(esc).join('<br>') : 'none'}</span></div>
         <div class="kv"><span>Policy keys</span><span>${r.policy.keys.map(esc).join(', ') || '—'}</span></div>
         <div class="actions"><button class="btn" id="export-report">Export security report</button><button class="btn" id="reset-settings">Reset to defaults</button></div>
       </div>
-      <div class="card"><h3>Updates</h3>
+      <div class="sec"><h3>Updates</h3>
         <div class="kv"><span>Current version</span><span>${esc(S.version)}</span></div>
         <div class="kv"><span>Check for updates automatically</span><input type="checkbox" id="upd-auto" ${S.settings.autoUpdate ? 'checked' : ''} ${S.updatePolicyLocked ? 'disabled' : ''}></div>
         ${S.updatePolicyLocked ? '<div class="managed">Update checks are managed by your organization</div>' : ''}
@@ -730,20 +738,20 @@ async function renderSecurity() {
   } else if (secTab === 'permissions') {
     const d = r.permissions.decisions;
     body.innerHTML = `<div class="sec-grid">
-      <div class="card"><h3>Remembered decisions</h3>
-        ${Object.entries(d).flatMap(([o, ps]) => Object.entries(ps).map(([p, v]) => `<div class="kv"><span>${esc(o.replace(/^https?:\/\//, ''))} · ${esc(p)}</span><span><span class="pill ${v}">${v}</span> <button class="btn" data-o="${esc(o)}" data-p="${esc(p)}">Revoke</button></span></div>`)).join('') || '<p class="muted">No saved permissions yet.</p>'}
+      <div class="sec"><h3>Remembered decisions</h3>
+        ${Object.entries(d).flatMap(([o, ps]) => Object.entries(ps).map(([p, v]) => `<div class="kv entry"><span>${esc(o.replace(/^https?:\/\//, ''))} · ${esc(p)}</span><span><span class="pill ${v}">${v}</span> <button class="btn" data-o="${esc(o)}" data-p="${esc(p)}">Revoke</button></span></div>`)).join('') || '<p class="muted">No saved permissions yet.</p>'}
       </div></div>
-      <div class="card" style="margin-top:14px"><h3>Audit log</h3>
+      <div class="sec"><h3>Audit log</h3>
         <table class="log"><tr><th>When</th><th>Site</th><th>Permission</th><th>Decision</th><th>By</th></tr>
         ${r.permissions.log.slice(0, 100).map(l => `<tr><td>${timeAgo(l.t)}</td><td>${esc(l.origin.replace(/^https?:\/\//, ''))}</td><td>${esc(l.permission)}</td><td><span class="pill ${l.decision}">${l.decision}</span></td><td class="muted">${l.by}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Nothing yet.</td></tr>'}</table>
       </div>`;
     body.querySelectorAll<HTMLButtonElement>('[data-o]').forEach(b => b.onclick = async () => { await api.call('revokePermission', b.dataset.o, b.dataset.p); void renderSecurity(); });
   } else if (secTab === 'data') {
     body.innerHTML = `<div class="sec-grid">
-      <div class="card"><h3>Spaces are isolated</h3><p>Each space has its own cookies, logins and storage, so your Work accounts never see your Personal browsing.</p>
-        ${S.spaces.map(s => `<div class="kv"><span>${s.icon} ${esc(s.name)}</span><span class="muted">${S.tabs.filter(t => t.spaceId === s.id).length} tabs</span></div>`).join('')}
+      <div class="sec"><h3>Spaces are isolated</h3><p>Each space has its own cookies, logins and storage, so your Work accounts never see your Personal browsing.</p>
+        ${S.spaces.map(s => `<div class="kv"><span style="display:flex;align-items:center;gap:8px;color:var(--fg)"><span style="color:${s.color};display:grid">${icon(s.icon)}</span>${esc(s.name)}</span><span class="muted">${S.tabs.filter(t => t.spaceId === s.id).length} tabs</span></div>`).join('')}
         <div class="actions"><button class="btn" id="exp">Export spaces</button><button class="btn" id="imp">Import spaces</button></div></div>
-      <div class="card"><h3>Trail graph data</h3><p>Your trail is stored only on this device.</p>
+      <div class="sec"><h3>Trail graph data</h3><p>Your trail is stored only on this device.</p>
         <div class="actions"><button class="btn danger" id="clear-trail">Clear trail history</button></div></div></div>`;
     body.querySelector<HTMLButtonElement>('#exp')!.onclick = () => api.call('exportSpaces');
     body.querySelector<HTMLButtonElement>('#imp')!.onclick = () => api.call('importSpaces');
@@ -770,11 +778,11 @@ async function renderExtensions(body: HTMLElement) {
       <div class="actions">${x.optionsUrl ? `<button class="btn" data-ext-opt="${esc(x.id)}">Options</button>` : ''}<button class="btn danger" data-ext-rm="${esc(x.id)}" data-ext-name="${esc(x.name)}">Remove</button></div>
     </div>`).join('');
   body.innerHTML = `${note}<div class="sec-grid">
-    <div class="card"><h3>Extensions</h3>
-      <p>Install from the Chrome Web Store. Arbor shows what each extension can access before and after you install it.</p>
-      <div class="actions"><button class="btn primary" id="get-ext" ${blocked ? 'disabled' : ''}>Get extensions</button></div>
+    <div class="sec sec-head"><div><h3>Extensions</h3>
+      <p>Install from the Chrome Web Store. Arbor shows what each extension can access before and after you install it.</p></div>
+      <button class="btn primary" id="get-ext" ${blocked ? 'disabled' : ''}>Get extensions</button>
     </div>
-    ${cards || '<div class="card"><p class="muted">No extensions yet. Content-script extensions like Dark Reader work today; toolbar-popup extensions (e.g. password managers) are limited for now.</p></div>'}
+    ${cards || '<div class="sec"><p class="muted">No extensions yet. Content-script extensions like Dark Reader work today; toolbar-popup extensions (e.g. password managers) are limited for now.</p></div>'}
   </div>`;
   body.querySelector<HTMLButtonElement>('#get-ext')!.onclick = () => { void api.call('openWebStore'); closeOverlay(); };
   body.querySelectorAll<HTMLButtonElement>('[data-ext-opt]').forEach(b => b.onclick = () => { void api.call('openExtensionOptions', b.dataset.extOpt); closeOverlay(); });
@@ -798,7 +806,7 @@ async function refreshKeymap(): Promise<void> {
 
 async function renderShortcuts(body: HTMLElement) {
   const rows = await api.call<KeyRow[]>('getKeymap');
-  body.innerHTML = `<div class="sec-grid"><div class="card">
+  body.innerHTML = `<div class="sec-grid"><div class="sec">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:12px"><h3>Keyboard shortcuts</h3><button class="btn" id="sc-reset-all">Reset all</button></div>
     <p class="muted">Click Change, then press the new keys. Backspace disables a shortcut, Esc cancels.</p>
     ${shortcutNote ? `<div class="${shortcutNote.err ? 'err' : 'muted'}">${esc(shortcutNote.text)}</div>` : ''}
@@ -847,7 +855,7 @@ async function applyShortcut(id: string, accel: string | null) {
 }
 
 function renderBreach(body: HTMLElement) {
-  body.innerHTML = `<div class="sec-grid"><div class="card"><h3>Has this password been leaked?</h3>
+  body.innerHTML = `<div class="sec-grid"><div class="sec"><h3>Has this password been leaked?</h3>
     <p>Arbor hashes your password on this device and sends only the first 5 characters of the hash to <i>Have I Been Pwned</i> (k-anonymity). Your password never leaves your computer.</p>
     <input type="password" id="pw" placeholder="Enter a password to check" autocomplete="off">
     <div class="actions"><button class="btn primary" id="pw-go">Check</button></div>
@@ -860,7 +868,7 @@ function renderBreach(body: HTMLElement) {
     try {
       const n = await api.call<number>('breachCheck', pw.value);
       out.className = `result ${n ? 'bad' : 'good'}`;
-      out.textContent = n ? `Found in ${n.toLocaleString()} known breaches. Change it everywhere you use it.` : 'Not found in any known breach. 👍';
+      out.textContent = n ? `Found in ${n.toLocaleString()} known breaches. Change it everywhere you use it.` : 'Not found in any known breach.';
     } catch { out.className = 'result bad'; out.textContent = 'Could not reach the breach service. Check your connection.'; }
     pw.value = '';
   };
@@ -873,9 +881,10 @@ function renderBreach(body: HTMLElement) {
 const COLORS = ['#6fbf73', '#6ea8fe', '#c792ea', '#f78c6c', '#ffcb6b', '#ff6b9d', '#4fd1c5', '#a3a8b0'];
 function spaceDialog(s?: Space) {
   const body = $('#dialog-body');
-  let color = s?.color ?? COLORS[S.spaces.length % COLORS.length];
+  let color = s?.color ?? COLORS[S.spaces.length % COLORS.length]!;
+  let pick = s?.icon ?? SPACE_ICONS[S.spaces.length % SPACE_ICONS.length]!;
   body.innerHTML = `<h3>${s ? 'Edit space' : 'New space'}</h3>
-    <input type="text" id="sp-icon" value="${esc(s?.icon ?? '✨')}" maxlength="4" style="width:64px;text-align:center;font-size:18px">
+    <div class="iconpick">${SPACE_ICONS.map(n => `<button type="button" class="${n === pick ? 'on' : ''}" data-i="${n}" title="${n}" aria-label="${n}">${icon(n)}</button>`).join('')}</div>
     <input type="text" id="sp-name" value="${esc(s?.name ?? '')}" placeholder="Name (e.g. Research)">
     <div class="swatches">${COLORS.map(c => `<button class="swatch${c === color ? ' on' : ''}" data-c="${c}" style="background:${c}"></button>`).join('')}</div>
     <p class="muted">Each space is an isolated container with its own cookies and logins.</p>
@@ -883,12 +892,15 @@ function spaceDialog(s?: Space) {
   body.querySelectorAll<HTMLButtonElement>('.swatch').forEach(b => b.onclick = () => {
     color = b.dataset.c!; body.querySelectorAll('.swatch').forEach(x => x.classList.toggle('on', x === b));
   });
+  body.querySelectorAll<HTMLButtonElement>('.iconpick button').forEach(b => b.onclick = () => {
+    pick = b.dataset.i!; body.querySelectorAll('.iconpick button').forEach(x => x.classList.toggle('on', x === b));
+  });
   const name = body.querySelector<HTMLInputElement>('#sp-name')!;
   const ok = () => {
-    const n = name.value.trim(); const ic = body.querySelector<HTMLInputElement>('#sp-icon')!.value.trim() || '✨';
+    const n = name.value.trim();
     if (!n) { name.focus(); return; }
     closeOverlay();
-    if (s) api.call('updateSpace', s.id, { name: n, icon: ic, color }); else api.call('createSpace', n, ic, color);
+    if (s) api.call('updateSpace', s.id, { name: n, icon: pick, color }); else api.call('createSpace', n, pick, color);
   };
   body.querySelector<HTMLButtonElement>('#sp-ok')!.onclick = ok;
   name.onkeydown = e => { if (e.key === 'Enter') ok(); };

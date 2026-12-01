@@ -18,7 +18,7 @@ npm run typecheck
 Arbor builds without native compilers. Node 22 or newer is recommended.
 
 ### Seeing your change
-`ARBOR_SELFTEST=/tmp/arbor-shots npm start` drives the UI through its main flows in a **throwaway profile**, saves screenshots and quits. `scripts/composite.sh /tmp/arbor-shots` stitches them into full-window images. Please attach a before/after screenshot to UI pull requests.
+`ARBOR_SELFTEST=/tmp/arbor-shots npm start` drives the UI through its main flows in a **throwaway profile**, saves screenshots and quits. `scripts/composite.sh /tmp/arbor-shots` stitches them into full-window images. Add `-- --ozone-platform=headless --ozone-override-screen-size=1600,1000` to run it without opening a window, at the default 1340×860 size. Please attach a before/after screenshot to UI pull requests.
 
 ## Where things live
 | Path | What |

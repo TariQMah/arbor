@@ -19,8 +19,11 @@ import { accelFrom, COMMANDS } from '../shared/accel';
 import { ExtensionHost, type ExtManifest, type InstallRequest } from './extensions';
 import { Updater } from './updater';
 import { classifyManifest, isExtensionAllowed } from '../shared/extension-risk';
+import { SPACE_ICONS } from '../renderer/icons';
 
 const SIDEBAR = 264;
+/** Height of the top bar (address field, navigation, extension buttons). The page starts below it. */
+const TOOLBAR = 44;
 const PAD = 8;
 const SLEEP_AFTER_MS = 30 * 60_000;
 const NEWTAB = 'arbor://pages/newtab.html';
@@ -61,9 +64,15 @@ const DEFAULT_SETTINGS: Settings = {
   httpsOnly: true, blockTrackers: true, phishingProtection: true, searchEngine: 'duckduckgo',
   compact: false, siteAllowlist: [], httpsExceptions: [], autoUpdate: true,
 };
+/** Space icons are Lucide names from SPACE_ICONS. Older builds stored emoji; map those, anything unknown becomes 'circle'. */
+const LEGACY_SPACE_ICONS: Record<string, string> = { '🌿': 'leaf', '💼': 'briefcase', '🧭': 'compass' };
+export function normalizeSpaceIcon(icon: string | undefined): string {
+  const mapped = LEGACY_SPACE_ICONS[icon ?? ''] ?? icon ?? '';
+  return (SPACE_ICONS as readonly string[]).includes(mapped) ? mapped : 'circle';
+}
 const DEFAULT_SPACES: Space[] = [
-  { id: 'personal', name: 'Personal', color: '#6fbf73', icon: '🌿' },
-  { id: 'work', name: 'Work', color: '#6ea8fe', icon: '💼' },
+  { id: 'personal', name: 'Personal', color: '#6fbf73', icon: 'leaf' },
+  { id: 'work', name: 'Work', color: '#6ea8fe', icon: 'briefcase' },
 ];
 
 export class Browser {
@@ -119,8 +128,9 @@ export class Browser {
     void this.shield.init(app.getPath('userData')).then(() => this.pushState());
 
     this.win = new BaseWindow({
-      width: 1340, height: 860, minWidth: 720, minHeight: 480, frame: false,
-      backgroundColor: '#15171a', title: 'Arbor', show: false,
+      width: 1340, height: 860, minWidth: 720, minHeight: 480, titleBarStyle: 'hidden',
+      ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 16, y: 15 } } : {}),
+      backgroundColor: '#111214', title: 'Arbor', show: false,
     });
     this.ui = new WebContentsView({
       webPreferences: { preload, sandbox: true, contextIsolation: true, nodeIntegration: false, partition: 'arbor-ui' },
@@ -315,7 +325,16 @@ export class Browser {
       }
       return { action: 'deny' };
     });
-    wc.on('will-navigate', (e, url) => { if (!/^(https?|arbor|chrome-extension):/.test(url)) e.preventDefault(); });
+    wc.on('will-navigate', (e, url) => {
+      // The new tab search form posts to arbor://search?q=...; run it as a navigation in this tab.
+      if (url.startsWith('arbor://search')) {
+        e.preventDefault();
+        const q = new URL(url).searchParams.get('q')?.trim();
+        if (q) this.navigate(q, tab);
+        return;
+      }
+      if (!/^(https?|arbor|chrome-extension):/.test(url)) e.preventDefault();
+    });
     if (this.policy.disableDevTools) wc.on('devtools-opened', () => wc.closeDevTools());
   }
 
@@ -357,7 +376,7 @@ export class Browser {
         { label: 'Open Link in Glance', accelerator: 'Shift+Click', click: () => void this.openGlance(p.linkURL, tab) },
         { label: 'Open Link in New Tab', click: () => this.newTab(p.linkURL, { spaceId: tab.spaceId, opener: tab.url, background: true }) },
         ...this.saved.data.spaces.filter(s => s.id !== tab.spaceId).map(s => ({
-          label: `Open Link in ${s.icon} ${s.name}`, click: () => this.newTab(p.linkURL, { spaceId: s.id, background: true }),
+          label: `Open Link in ${s.name}`, click: () => this.newTab(p.linkURL, { spaceId: s.id, background: true }),
         })),
         { label: 'Copy Link', click: () => clipboard.writeText(p.linkURL) },
         { type: 'separator' });
@@ -402,7 +421,7 @@ export class Browser {
       const choice = dialog.showMessageBoxSync(this.win, {
         type: 'warning', buttons: ['Cancel download', 'Keep anyway'], defaultId: 0, cancelId: 0,
         title: 'Executable download', message: `“${name}” can run code on your computer.`,
-        detail: `Source: ${from}${risky ? '\n⚠ This source looks risky (insecure connection or suspicious domain).' : ''}\nOnly keep it if you trust where it came from.`,
+        detail: `Source: ${from}${risky ? '\nThis source looks risky (insecure connection or suspicious domain).' : ''}\nOnly keep it if you trust where it came from.`,
       });
       if (choice === 0) e.preventDefault();
     });
@@ -410,6 +429,7 @@ export class Browser {
 
   private serveInternal(raw: string): Promise<Response> | Response {
     const u = new URL(raw);
+    // Only the pages host is served. arbor://search is answered by the navigation guard in wire(), and anything else is a 404.
     if (u.host !== 'pages') return new Response('Not found', { status: 404 });
     const file = path.normalize(path.join(this.pagesDir, decodeURIComponent(u.pathname)));
     if (!file.startsWith(this.pagesDir + path.sep) || !fs.existsSync(file)) return new Response('Not found', { status: 404 });
@@ -417,12 +437,12 @@ export class Browser {
   }
 
   // ───────────────────────────── layout ─────────────────────────────
-  /** The page area to the right of the sidebar (below any banners). */
+  /** The page area: right of the sidebar, below the top bar and any banners. */
   private contentRect() {
     const { width: W, height: H } = this.win.getContentBounds();
     const left = this.fullscreen ? 0 : this.settings.data.compact && !this.peek ? PAD : SIDEBAR;
     const pad = this.fullscreen ? 0 : PAD;
-    const top = pad + (this.fullscreen ? 0 : this.topInset);
+    const top = this.fullscreen ? 0 : TOOLBAR + this.topInset;
     return { x: left, y: top, width: Math.max(0, W - left - pad), height: Math.max(0, H - top - pad) };
   }
 
@@ -547,17 +567,17 @@ export class Browser {
     wc.focus();
   }
 
-  /** Sizes and places the popup so its bottom edge lines up with the button, staying inside the window. */
+  /** Sizes and places the popup under its toolbar button, staying inside the window. */
   private placePopup(width: number, height: number): void {
     const p = this.popup;
     if (!p) return;
     const { width: W, height: H } = this.win.getContentBounds();
     const w = Math.min(width, Math.max(40, W - 16));
     const h = Math.min(height, Math.max(40, H - 16));
-    // Open just right of the sidebar (or right of the button when the sidebar is hidden/peeking).
-    const sidebarEdge = this.settings.data.compact && !this.peek ? 0 : SIDEBAR;
-    const x = clamp(Math.max(p.anchor.x + p.anchor.width, sidebarEdge) + 10, 8, W - w - 8);
-    const y = clamp(p.anchor.y + p.anchor.height - h, 8, H - h - 8);
+    // The anchor is an extension button in the top bar: open below it, right-aligned to its right edge.
+    const x = clamp(p.anchor.x + p.anchor.width - w, 8, W - w - 8);
+    // Never over the top bar itself: the button sits inside it, so keep the popup clear of its bottom edge.
+    const y = clamp(Math.max(p.anchor.y + p.anchor.height + 6, TOOLBAR + 6), 8, H - h - 8);
     p.view.setBounds({ x, y, width: w, height: h });
   }
 
@@ -807,6 +827,7 @@ export class Browser {
 
   private restore(): void {
     const { tabs, activeSpaceId } = this.saved.data;
+    for (const s of this.saved.data.spaces) s.icon = normalizeSpaceIcon(s.icon);
     for (const t of tabs) this.newTab(t.url, { ...t, background: true, sleeping: true });
     for (const s of this.saved.data.spaces) { const first = this.spaceTabs(s.id)[0]; if (first) this.activeBySpace.set(s.id, first.id); }
     if (!this.spaceTabs(activeSpaceId).length) this.newTab(this.policy.homepage ?? NEWTAB, { spaceId: activeSpaceId });
@@ -833,6 +854,8 @@ export class Browser {
     };
     const ui = (c: string) => this.ui.webContents.send('command', c);
     await wait(4000);
+    // New tab page: the first thing a user sees after opening a tab.
+    const fresh = this.newTab(); await wait(1200); await shot('0-newtab'); this.closeTab(fresh.id); await wait(300);
     for (const u of ['https://en.wikipedia.org/wiki/Tree_(graph_theory)', 'https://en.wikipedia.org/wiki/Graph_theory', 'https://news.ycombinator.com'])
       { this.navigate(u); await wait(2500); }
     this.newTab('https://en.wikipedia.org/wiki/Force-directed_graph_drawing', { opener: 'https://en.wikipedia.org/wiki/Graph_theory' });
@@ -927,13 +950,13 @@ export class Browser {
       switchSpace: (id: string) => this.switchSpace(id),
       createSpace: (name: string, icon: string, color: string) => {
         const id = `${Date.now().toString(36)}`;
-        this.saved.data.spaces.push({ id, name, icon, color });
+        this.saved.data.spaces.push({ id, name, icon: normalizeSpaceIcon(icon), color });
         this.switchSpace(id);
         this.newTab();
       },
       updateSpace: (id: string, patch: Partial<Space>) => {
         const s = this.saved.data.spaces.find(x => x.id === id);
-        if (s) { Object.assign(s, { name: patch.name ?? s.name, icon: patch.icon ?? s.icon, color: patch.color ?? s.color }); this.persist(); this.pushState(); }
+        if (s) { Object.assign(s, { name: patch.name ?? s.name, icon: patch.icon === undefined ? s.icon : normalizeSpaceIcon(patch.icon), color: patch.color ?? s.color }); this.persist(); this.pushState(); }
       },
       deleteSpace: (id: string) => {
         const spaces = this.saved.data.spaces;
@@ -952,7 +975,7 @@ export class Browser {
         const r = await dialog.showOpenDialog(this.win, { filters: [{ name: 'Arbor spaces', extensions: ['json'] }] });
         if (!r.filePaths[0]) return;
         const data = JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8')) as { spaces: Space[]; tabs: { url: string; title: string; spaceId: string; pinned: boolean }[] };
-        for (const s of data.spaces ?? []) if (!this.saved.data.spaces.some(x => x.id === s.id)) this.saved.data.spaces.push(s);
+        for (const s of data.spaces ?? []) if (!this.saved.data.spaces.some(x => x.id === s.id)) this.saved.data.spaces.push({ ...s, icon: normalizeSpaceIcon(s.icon) });
         for (const t of data.tabs ?? []) if (/^https?:/.test(t.url)) this.newTab(t.url, { ...t, background: true, sleeping: true });
         this.persist(); this.pushState();
       },
@@ -999,7 +1022,7 @@ export class Browser {
         const t = this.savedTrails.get(id);
         if (!t) return undefined;
         const spaceId = Date.now().toString(36);
-        this.saved.data.spaces.push({ id: spaceId, name: t.name, icon: '🧭', color: '#4fd1c5' });
+        this.saved.data.spaces.push({ id: spaceId, name: t.name, icon: 'compass', color: '#4fd1c5' });
         for (const n of subtree(t.rootId, t.nodes, t.edges).nodes) {
           this.newTab(n.url, { spaceId, title: n.title, favicon: n.favicon, background: true, sleeping: true });
         }

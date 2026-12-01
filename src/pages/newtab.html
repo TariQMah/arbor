@@ -1,17 +1,42 @@
-<!doctype html><html><head><meta charset="utf-8"><title>New Tab</title>
-<style>
-html,body{margin:0;height:100%;background:#16181c;color:#e8eaed;font:14px/1.5 Inter,system-ui,sans-serif}
-body{display:grid;place-items:center;background:radial-gradient(80% 60% at 50% 0%,#1f2a22 0%,#16181c 70%)}
-main{text-align:center;display:flex;flex-direction:column;gap:18px;align-items:center}
-.clock{font-size:84px;font-weight:200;letter-spacing:-2px}
-.greet{color:#a3a8b0;font-size:18px;margin-top:-14px}
-.keys{display:flex;gap:18px;color:#6b717a;font-size:12px;margin-top:24px;flex-wrap:wrap;justify-content:center}
-kbd{font:11px ui-monospace,monospace;border:1px solid #333840;border-radius:4px;padding:1px 5px;color:#a3a8b0;margin-right:4px}
-svg{width:42px;height:42px;stroke:#6fbf73;fill:none;stroke-width:1.5;stroke-linecap:round}
-</style></head><body><main>
-<svg viewBox="0 0 24 24"><path d="M12 22v-7"/><path d="M12 15l-4-4M12 13l4-4"/><circle cx="12" cy="6" r="4"/></svg>
-<div class="clock" id="c"></div><div class="greet" id="g"></div>
-<div class="keys"><span><kbd>Ctrl L</kbd>search</span><span><kbd>Ctrl K</kbd>command palette</span><span><kbd>Ctrl ⇧ G</kbd>trail graph</span><span><kbd>Ctrl ⇧ S</kbd>security</span><span><kbd>Ctrl \</kbd>compact</span><span><kbd>⇧ click</kbd>glance</span><span><kbd>Ctrl ⇧ E</kbd>split view</span></div>
-</main><script>
-const t=()=>{const d=new Date();c.textContent=d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});const h=d.getHours();g.textContent=h<5?'Burning the midnight oil':h<12?'Good morning':h<18?'Good afternoon':'Good evening';};t();setInterval(t,10000);
-</script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>New tab</title>
+  <link rel="stylesheet" href="fonts/fonts.css">
+  <style>
+    :root { --bg: #111214; --surface-2: #1f2024; --line: rgba(255,255,255,.07); --line-strong: rgba(255,255,255,.12);
+      --fg: #ededef; --fg2: #a0a0a8; --fg3: #6c6c75; --accent: #5fbf8f; }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 13px/1.45 'Geist', system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+    main { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; padding: 0 16px; box-sizing: border-box; }
+    .col { width: 100%; max-width: 560px; margin-top: 38vh; display: flex; flex-direction: column; align-items: center; gap: 24px; }
+    .mark { width: 36px; height: 40px; color: #5fbf8f; fill: #5fbf8f; opacity: .9; margin-bottom: 4px; }
+    form { width: 100%; margin: 0; }
+    input[name=q] {
+      width: 100%; height: 48px; padding: 0 16px; border-radius: 12px; box-sizing: border-box;
+      background: var(--surface-2); border: 1px solid var(--line); color: var(--fg); font: 15px 'Geist', system-ui, sans-serif; outline: 0;
+    }
+    input[name=q]::placeholder { color: var(--fg3); }
+    input[name=q]:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 1px; }
+    .keys { display: grid; grid-template-columns: repeat(2, max-content); justify-content: center; gap: 10px 28px; font: 11px/1.4 'Geist Mono', ui-monospace, monospace; color: var(--fg3); }
+    .keys span { white-space: nowrap; }
+    kbd { font: inherit; color: var(--fg2); border: 1px solid var(--line-strong); border-radius: 4px; padding: 2px 6px; margin-right: 6px; }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="col">
+      <svg class="mark" viewBox="96 80 320 360" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="20" stroke-linecap="round"><path d="M256 398V250"/><path d="M256 296C256 248 214 236 170 206"/><path d="M256 262C256 222 298 206 342 178"/><path d="M256 250V146"/></g><circle cx="256" cy="398" r="26"/><circle cx="170" cy="206" r="30"/><circle cx="342" cy="178" r="30"/><circle cx="256" cy="128" r="34"/></svg>
+      <form action="arbor://search" method="get">
+        <input name="q" autofocus autocomplete="off" spellcheck="false" placeholder="Search the web or enter an address">
+      </form>
+      <div class="keys">
+        <span><kbd>Ctrl K</kbd>Command palette</span>
+        <span><kbd>Ctrl ⇧ G</kbd>Trail Graph</span>
+        <span><kbd>Ctrl ⇧ S</kbd>Security Center</span>
+        <span><kbd>⇧ Click</kbd>Glance</span>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

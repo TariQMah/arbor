@@ -2,44 +2,54 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src * data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src * data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'">
   <title>Arbor</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <div id="edge" title=""></div>
+  <div id="edge"></div>
   <aside id="sidebar">
-    <div class="topbar drag">
-      <div class="winbtns nodrag">
-        <button data-win="close" class="dot red" title="Close"></button>
-        <button data-win="minimize" class="dot yellow" title="Minimize"></button>
-        <button data-win="maximize" class="dot green" title="Maximize"></button>
-      </div>
-      <div class="nav nodrag">
-        <button id="back" class="icon" title="Back (Alt+←)"></button>
-        <button id="forward" class="icon" title="Forward (Alt+→)"></button>
-        <button id="reload" class="icon" title="Reload (Ctrl+R)"></button>
-      </div>
+    <div class="sbhead drag"><div class="spacename" id="spacename"></div></div>
+    <div class="sbbody">
+      <button id="newtab" class="row newtab"><span class="ic"></span><span>New tab</span><kbd>Ctrl T</kbd></button>
+      <div id="pinned"></div>
+      <div id="tabs"></div>
     </div>
-    <form id="urlform" class="urlbar">
-      <button type="button" id="siteshield" class="site-ind" title="Site security"></button>
-      <input id="url" spellcheck="false" autocomplete="off" placeholder="Search or enter address">
-    </form>
-    <div id="pinned"></div>
-    <button id="newtab" class="row newtab"><span class="ic"></span><span>New Tab</span><kbd>Ctrl T</kbd></button>
-    <div id="tabs"></div>
     <footer>
-      <div id="update-pill" class="hidden"></div>
-      <div id="ext-actions"></div>
       <div id="spaces"></div>
       <div class="tools">
         <button id="open-graph" class="icon" title="Trail Graph (Ctrl+Shift+G)"></button>
-        <button id="open-security" class="icon shieldbtn" title="Security Center (Ctrl+Shift+S)"><span id="shieldcount"></span></button>
-        <button id="open-palette" class="icon" title="Command Palette (Ctrl+K)"></button>
+        <button id="open-palette" class="icon" title="Command palette (Ctrl+K)"></button>
         <button id="toggle-compact" class="icon" title="Compact mode (Ctrl+\)"></button>
       </div>
     </footer>
   </aside>
+
+  <header id="toolbar" class="drag">
+    <button id="reveal" class="icon nodrag" title="Show sidebar"></button>
+    <div class="navgrp nodrag">
+      <button id="back" class="icon" title="Back (Alt+←)"></button>
+      <button id="forward" class="icon" title="Forward (Alt+→)"></button>
+      <button id="reload" class="icon" title="Reload (Ctrl+R)"></button>
+    </div>
+    <form id="urlform" class="urlbar nodrag">
+      <button type="button" id="siteshield" class="site-ind" title="Site security"></button>
+      <div class="urlstack">
+        <input id="url" spellcheck="false" autocomplete="off" placeholder="Search or enter address">
+        <span id="urlpretty" aria-hidden="true"></span>
+      </div>
+    </form>
+    <div class="tbright nodrag">
+      <div id="update-pill" class="hidden"></div>
+      <div id="ext-actions"></div>
+      <button id="open-security" class="icon shieldbtn" title="Security Center (Ctrl+Shift+S)"><span id="shieldcount"></span></button>
+      <div class="winctl">
+        <button data-win="minimize" class="winbtn" title="Minimize"></button>
+        <button data-win="maximize" class="winbtn" title="Maximize"></button>
+        <button data-win="close" class="winbtn close" title="Close"></button>
+      </div>
+    </div>
+  </header>
 
   <section id="banners"></section>
   <div id="splitter" class="hidden" title="Drag to resize"></div>
@@ -63,8 +73,8 @@
   </div>
 
   <div id="graph" class="overlay panel hidden">
-    <header>
-      <h2><span class="logo"></span> Trail Graph</h2>
+    <header class="phead">
+      <h2><span class="logo"></span>Trail Graph</h2>
       <input id="graph-search" placeholder="Filter pages…" spellcheck="false">
       <div class="seg" id="graph-range">
         <button data-range="session" class="on">This session</button>
@@ -72,8 +82,8 @@
         <button data-range="all">All</button>
       </div>
       <label class="check"><input type="checkbox" id="graph-hubs" checked> Group by site</label>
-      <button class="ghost" id="graph-trails">Trails</button>
-      <button class="ghost" id="graph-close">Close <kbd>Esc</kbd></button>
+      <button class="btn" id="graph-trails">Saved trails</button>
+      <button class="icon" id="graph-close" title="Close (Esc)"></button>
     </header>
     <div class="graph-body"><canvas id="graph-canvas"></canvas>
       <div class="graph-empty hidden">Your trail starts here. Browse a little, then come back. Every link you follow grows a branch.</div>
@@ -84,19 +94,20 @@
   </div>
 
   <div id="security" class="overlay panel hidden">
-    <header>
-      <h2><span class="shield-logo"></span> Security Center</h2>
-      <div class="seg" id="sec-tabs">
-        <button data-sec="site" class="on">This site</button>
-        <button data-sec="protection">Protection</button>
-        <button data-sec="permissions">Permissions</button>
-        <button data-sec="extensions">Extensions</button>
-        <button data-sec="shortcuts">Shortcuts</button>
-        <button data-sec="breach">Password check</button>
-        <button data-sec="data">Spaces &amp; data</button>
-      </div>
-      <button class="ghost" id="sec-close">Close <kbd>Esc</kbd></button>
+    <header class="phead">
+      <h2><span class="shield-logo"></span>Security Center</h2>
+      <span class="spacer"></span>
+      <button class="icon" id="sec-close" title="Close (Esc)"></button>
     </header>
+    <nav class="ptabs" id="sec-tabs">
+      <button data-sec="site" class="on">Site</button>
+      <button data-sec="protection">Protection</button>
+      <button data-sec="permissions">Permissions</button>
+      <button data-sec="extensions">Extensions</button>
+      <button data-sec="shortcuts">Shortcuts</button>
+      <button data-sec="breach">Passwords</button>
+      <button data-sec="data">Data</button>
+    </nav>
     <div id="sec-body" class="sec-body"></div>
   </div>
 

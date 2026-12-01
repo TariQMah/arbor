@@ -1,7 +1,7 @@
 {
   "name": "arbor",
   "productName": "Arbor",
-  "version": "0.4.0-beta",
+  "version": "0.5.0-beta",
   "description": "A graph-native, security-first browser. Your browsing as a living tree.",
   "main": "dist/main.js",
   "author": "Aditya Aravind",
@@ -83,6 +83,8 @@
     "electron": "^45.5.0",
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
+    "geist": "^1.9.2",
+    "lucide-static": "^1.84.0",
     "typescript": "^7.0.2"
   },
   "repository": "github:adityaaravind/arbor",

@@ -4,7 +4,7 @@ Arbor's Windows and macOS builds are currently **unsigned**: Windows SmartScreen
 
 ## Windows: free for open source
 [SignPath Foundation](https://signpath.org/) signs open-source projects at no cost.
-1. Apply at signpath.org with the repo URL. They require an OSI license (Arbor is MIT ✅) and builds from public CI (GitHub Actions ✅).
+1. Apply at signpath.org with the repo URL. They require an OSI license (Arbor is MIT) and builds from public CI (GitHub Actions).
 2. Once approved, add the SignPath GitHub Action after the `dist:win` step in `.github/workflows/release.yml`, with the `SIGNPATH_API_TOKEN` repository secret.
 
 ## macOS: needs the Apple Developer Program ($99/year)

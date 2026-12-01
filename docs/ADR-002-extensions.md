@@ -20,6 +20,7 @@ We also found and fixed a real bug of our own: `WebContentsView` pages are not d
 Ship extensions on Electron's built-in extension runtime plus `electron-chrome-web-store`. Drop `electron-chrome-extensions` for now.
 
 ## Consequences
-- ✅ Content-script extensions work (Dark Reader, style/site customizers, many productivity tools). Installs and updates come straight from the Chrome Web Store.
-- ❌ No toolbar popups or `chrome.tabs`-heavy features yet, so popup-driven extensions such as password managers are limited.
+- Works: content-script extensions work (Dark Reader, style/site customizers, many productivity tools). Installs and updates come straight from the Chrome Web Store.
+- Limited: no `chrome.tabs`-heavy features yet, so some popup-driven extensions (e.g. password managers) are limited.
+- Update (v0.5): Arbor now hosts toolbar buttons and popups itself, in `Browser.openActionPopup`, without the library. Popups whose code relies on APIs Electron lacks may still fail; see issue #4.
 - Follow-up: reproduce the hang minimally (one BaseWindow, two partitions, one ElectronChromeExtensions per session), report it upstream, and revisit.

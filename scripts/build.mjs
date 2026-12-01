@@ -14,3 +14,5 @@ await Promise.all([
 cpSync('src/renderer/index.html', 'dist/ui/index.html');
 cpSync('src/renderer/style.css', 'dist/ui/style.css');
 cpSync('src/pages', 'dist/pages', { recursive: true });
+cpSync('src/fonts', 'dist/ui/fonts', { recursive: true });
+cpSync('src/fonts', 'dist/pages/fonts', { recursive: true });

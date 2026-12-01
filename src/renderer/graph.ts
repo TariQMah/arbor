@@ -188,8 +188,8 @@ export class TrailGraph {
       }
       const showLabel = n === this.hover || n.hub || (q && match(n)) || this.scale > 1.4 || n.r > 10;
       if (showLabel && !dim) {
-        c.font = `${(n.hub ? 12 : 11) / this.scale}px Inter, system-ui, sans-serif`;
-        c.fillStyle = n.hub ? 'rgba(255,255,255,0.55)' : 'rgba(255,255,255,0.85)';
+        c.font = `500 ${(n.hub ? 12 : 11) / this.scale}px Geist, system-ui, sans-serif`;
+        c.fillStyle = n.hub ? '#6c6c75' : '#a0a0a8';
         c.textAlign = 'center';
         const t = n.label.length > 42 ? `${n.label.slice(0, 40)}…` : n.label;
         c.fillText(t, n.x, n.y + n.r + 12 / this.scale);

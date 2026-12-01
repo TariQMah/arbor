@@ -10,7 +10,7 @@ Chromium engine · vertical tabs · isolated spaces · live Trail Graph · built
 <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/PRs-welcome-brightgreen" alt="PRs welcome"></a>
 </p>
 
-<p align="center"><img src="docs/screenshots/trail-graph.png" width="760" alt="Trail Graph"></p>
+<p align="center"><img src="docs/screenshots/browser.png" width="820" alt="Arbor"></p>
 
 > **Status: beta. Free and open source (MIT).** Downloads for Linux, Windows and macOS (Apple Silicon and Intel) are on the [releases page](https://github.com/adityaaravind/arbor/releases). Arbor collects no telemetry. The only network requests it makes in the background are update checks, which you can turn off, and the tracker filter-list download.
 
@@ -20,19 +20,22 @@ I studied the most-upvoted issues and ideas in [Zen Browser](https://github.com/
 
 Arbor keeps the calm design, moves to the stable Chromium engine, and adds two things no mainstream browser ships:
 
-### 🌳 Trail Graph
+### Trail Graph
+
+<p align="center"><img src="docs/screenshots/trail-graph.png" width="760" alt="Trail Graph"></p>
+
 Every page you visit is a node, and every "came from" is an edge. Following a link draws a solid edge; opening it in a new tab draws a dashed one. Revisiting a page reuses its node, so a research session grows into a real graph, Obsidian-style. Pages cluster around site hubs and are colored by space.
 
 - Click a node to jump to its tab, or reopen it if the tab is closed
 - Filter by this session, the last 7 days, or all time; search to highlight
 - Drag, zoom and pan. All data stays on your device.
 
-### 🧭 Saved Trails
+### Saved Trails
 Right-click any page in the graph and choose **Save trail from here** to keep that research path: the page plus everything you reached from it. Reopen it later as its own space of lazily loaded tabs, or **export it as a Markdown tree** to paste into Obsidian or your notes.
 
 <p align="center"><img src="docs/screenshots/saved-trails.png" width="70%" alt="Saved trails"></p>
 
-### 🛡️ Security Center
+### Security Center
 One panel for everyday users and for IT.
 
 | | |
@@ -51,19 +54,19 @@ One panel for everyday users and for IT.
 
 <p align="center"><img src="docs/screenshots/phishing-block.png" width="49%" alt="Phishing block"> <img src="docs/screenshots/security-center.png" width="49%" alt="Security Center"></p>
 
-### 👁️ Glance & Split View
+### Glance & Split View
 **Shift-click** any link, or right-click and choose *Open Link in Glance*, to preview it in a floating window over a dimmed snapshot of your page. Press `Ctrl+Enter` to promote it to a real tab without reloading (the most-upvoted Zen request), `Ctrl+Shift+Enter` to open it **side by side**, or `Esc` to dismiss. Split any two tabs with `Ctrl+Shift+E` and drag the divider to resize.
 
 <p align="center"><img src="docs/screenshots/glance.png" width="49%" alt="Glance preview"> <img src="docs/screenshots/split-view.png" width="49%" alt="Split view"></p>
 
-### 🧩 Chrome extensions, audited
+### Chrome extensions, audited
 Extension icons sit in the sidebar, and clicking one opens its popup. Install extensions straight from the **Chrome Web Store**, something Firefox-based browsers like Zen can't do. Before anything installs, Arbor shows in plain language what the extension will be able to do. **Security Center → Extensions** rates every installed extension as high, medium or low risk: *"Read and change all your data on every website"* or *"Read your browsing history"*, not raw permission names. Admins can set `extensionAllowlist`, `extensionBlocklist` or `extensionInstallBlocked` in `policies.json`.
 
 <p align="center"><img src="docs/screenshots/extensions.png" width="70%" alt="Extension audit"></p>
 
 > **Beta limits:** Electron implements only part of Chrome's extension API. Content-script extensions (Dark Reader, site customizers) work well. Popups open, but extensions that rely on missing APIs such as `chrome.tabs` may not fully work. This affects some password managers, and Dark Reader's own popup ([#4](https://github.com/adityaaravind/arbor/issues/4)). Electron also lacks `declarativeNetRequest`, so MV3 ad blockers won't run, but Arbor's built-in shield covers that. See [ADR-002](docs/ADR-002-extensions.md).
 
-### ✨ Zen-class UX
+### Zen-class UX
 Vertical tabs with pinned favicons, drag to reorder, **spaces** with emoji and color (the whole UI tints to match), **compact mode** (`Ctrl+\`, hover the left edge to peek), a **command palette** (`Ctrl+K`) over tabs, trail history and commands, **tab sleep** (idle tabs unload after 30 minutes; restored sessions load lazily), find in page, audio indicators and mute, and space export/import.
 
 ## Install
@@ -150,10 +153,10 @@ scripts/composite.sh /tmp/arbor-shots        # stitch captured layers into full-
 
 ## Roadmap
 
-- **v0.2:** ~~split view~~ ✅, ~~Glance~~ ✅, ~~editable shortcuts~~ ✅, saved trails, policy-managed extension allowlist
-- **v0.3:** ~~saved trails~~ ✅, ~~Windows and macOS builds~~ ✅
-- **v0.4:** ~~Chrome extensions (Web Store installs) with an extension-permission audit~~ ✅
-- **v0.5:** ~~extension toolbar popups~~ ✅, ~~automatic updates~~ ✅, ~~open-source contributor setup~~ ✅
+- **v0.2:** ~~split view~~, ~~Glance~~, ~~editable shortcuts~~, saved trails, policy-managed extension allowlist
+- **v0.3:** ~~saved trails~~, ~~Windows and macOS builds~~
+- **v0.4:** ~~Chrome extensions (Web Store installs) with an extension-permission audit~~
+- **v0.5:** ~~extension toolbar popups~~, ~~automatic updates~~, ~~open-source contributor setup~~, ~~redesign (top address bar, native window controls, bundled Geist font, Lucide icons)~~
 - **v0.6:** code signing ([guide](docs/SIGNING.md)), fuller `chrome.tabs` support, light theme
 - **Later:** end-to-end encrypted sync, shareable trails
 
@@ -167,6 +170,13 @@ Arbor is open source and contributions are welcome: code, bug reports, phishing 
 - Report vulnerabilities **privately**: see [SECURITY.md](SECURITY.md)
 
 Everyone taking part is expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## Credits
+
+- [Geist and Geist Mono](https://vercel.com/font) by Vercel: SIL Open Font License 1.1, bundled in `src/fonts/`
+- [Lucide](https://lucide.dev) icons: ISC License
+- [Ghostery adblocker](https://github.com/ghostery/adblocker): tracker blocking engine (MPL-2.0)
+- [electron-chrome-web-store](https://github.com/samuelmaddock/electron-browser-shell): Chrome Web Store installs (MIT)
 
 ## License
 

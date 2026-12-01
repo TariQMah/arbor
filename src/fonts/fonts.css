@@ -1,0 +1,6 @@
+/* Geist and Geist Mono by Vercel, SIL Open Font License 1.1 (see OFL-Geist.txt). Bundled so the UI renders the same offline on every OS. */
+@font-face { font-family: 'Geist'; src: url('Geist-Regular.woff2') format('woff2'); font-weight: 400; font-display: block; }
+@font-face { font-family: 'Geist'; src: url('Geist-Medium.woff2') format('woff2'); font-weight: 500; font-display: block; }
+@font-face { font-family: 'Geist'; src: url('Geist-SemiBold.woff2') format('woff2'); font-weight: 600; font-display: block; }
+@font-face { font-family: 'Geist Mono'; src: url('GeistMono-Regular.woff2') format('woff2'); font-weight: 400; font-display: block; }
+@font-face { font-family: 'Geist Mono'; src: url('GeistMono-Medium.woff2') format('woff2'); font-weight: 500; font-display: block; }
