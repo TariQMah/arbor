@@ -12,12 +12,26 @@ depends=('gtk3' 'nss' 'alsa-lib' 'libxss' 'libxtst' 'xdg-utils' 'libsecret')
 provides=('arbor-browser')
 conflicts=('arbor-browser')
 options=('!strip' '!debug')
-source=("arbor-${_pkgver}.deb::${url}/releases/download/v${_pkgver}/arbor_${_pkgver}_amd64.deb")
+source=("Arbor-${_pkgver}.AppImage::${url}/releases/download/v${_pkgver}/Arbor-${_pkgver}-x86_64.AppImage")
 sha256sums=('0000000000000000000000000000000000000000000000000000000000000000')
 
+prepare() {
+  chmod +x "Arbor-${_pkgver}.AppImage"
+  "./Arbor-${_pkgver}.AppImage" --appimage-extract >/dev/null
+}
+
 package() {
-  bsdtar -xf data.tar.* -C "${pkgdir}"
-  install -Dm644 "${pkgdir}/opt/Arbor/LICENSE.electron.txt" -t "${pkgdir}/usr/share/licenses/${pkgname}/" 2>/dev/null || true
-  install -dm755 "${pkgdir}/usr/bin"
-  ln -sf /opt/Arbor/arbor "${pkgdir}/usr/bin/arbor"
+  install -dm755 "${pkgdir}/opt/arbor" "${pkgdir}/usr/bin"
+  cp -a squashfs-root/. "${pkgdir}/opt/arbor/"
+  rm -rf "${pkgdir}/opt/arbor/usr"
+  rm -f "${pkgdir}/opt/arbor/AppRun" "${pkgdir}/opt/arbor/.DirIcon" "${pkgdir}"/opt/arbor/*.desktop "${pkgdir}"/opt/arbor/*.png
+  chmod 4755 "${pkgdir}/opt/arbor/chrome-sandbox"
+  find "${pkgdir}/opt/arbor" -type d -exec chmod 755 {} +
+  ln -s /opt/arbor/arbor "${pkgdir}/usr/bin/arbor"
+
+  sed -e 's|^Exec=.*|Exec=/usr/bin/arbor %U|' -e 's|^Icon=.*|Icon=arbor|' squashfs-root/arbor.desktop \
+    | install -Dm644 /dev/stdin "${pkgdir}/usr/share/applications/arbor.desktop"
+  install -dm755 "${pkgdir}/usr/share/icons"
+  cp -a squashfs-root/usr/share/icons/hicolor "${pkgdir}/usr/share/icons/"
+  find "${pkgdir}/usr/share/icons" -type d -exec chmod 755 {} +
 }

@@ -36,4 +36,4 @@ edit('bucket/arbor.json', s => {
 edit('packaging/aur/PKGBUILD', s => s
   .replace(/^_pkgver=.*$/m, `_pkgver=${version}`)
   .replace(/^pkgrel=.*$/m, 'pkgrel=1')
-  .replace(/^sha256sums=\('[0-9a-f]{64}'\)$/m, `sha256sums=('${need(`arbor_${version}_amd64.deb`)}')`));
+  .replace(/^sha256sums=\('[0-9a-f]{64}'\)$/m, `sha256sums=('${need(`Arbor-${version}-x86_64.AppImage`)}')`));
