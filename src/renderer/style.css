@@ -181,3 +181,14 @@ body.compact:not(.peek) #glance { left: 8px; }
 .tab .splitmark { color: var(--space); display: grid; } .tab .splitmark svg { width: 13px; height: 13px; }
 kbd.modified { color: var(--space); border-color: var(--space); }
 .err { color: var(--danger); }
+
+/* Saved trails */
+#trails-panel { position: absolute; top: 12px; right: 12px; bottom: 12px; width: 320px; background: var(--bg2); border: 1px solid var(--line); border-radius: 12px; padding: 14px; overflow-y: auto; z-index: 2; }
+#trails-panel > h3 { margin: 0 0 10px; font-size: 13px; font-weight: 600; color: var(--fg2); text-transform: uppercase; letter-spacing: .05em; }
+.trails-notice { margin-bottom: 10px; color: var(--ok); }
+.trail-card { margin-bottom: 10px; padding: 12px; background: var(--bg3); border-radius: 10px; display: flex; flex-direction: column; gap: 6px; }
+.trail-card b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trail-card .actions { justify-content: flex-start; flex-wrap: wrap; }
+.trail-card .btn { height: 26px; padding: 0 10px; }
+#graph-menu { position: fixed; width: 210px; padding: 4px; z-index: 10; }
+#graph-menu .row { height: 30px; }

@@ -6,7 +6,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { JsonStore } from './store';
-import { TrailStore } from './trail';
+import { TrailStore, nodeId } from './trail';
+import { SavedTrails } from './saved-trails';
+import { subtree, trailToMarkdown, slugify } from '../shared/trails';
 import { Shield } from './security/shield';
 import { PermissionManager, type PromptRequest } from './security/permissions';
 import { analyzeHost, type RiskResult } from './security/lookalike';
@@ -84,6 +86,7 @@ export class Browser {
   private saved = new JsonStore<{ spaces: Space[]; activeSpaceId: string; tabs: { url: string; title: string; favicon?: string; spaceId: string; pinned: boolean }[] }>(
     'session', { spaces: DEFAULT_SPACES, activeSpaceId: 'personal', tabs: [] });
   private trail = new TrailStore();
+  private savedTrails = new SavedTrails();
   private keymap = new Keymap();
   /** True while the Security Center is capturing a new shortcut; the UI's keys are then not acted on here. */
   private recording = false;
@@ -637,7 +640,7 @@ export class Browser {
 
   persistAll(): void {
     this.persist();
-    this.saved.flush(); this.settings.flush(); this.trail.flush(); this.perms.flush(); this.keymap.flush();
+    this.saved.flush(); this.settings.flush(); this.trail.flush(); this.savedTrails.flush(); this.perms.flush(); this.keymap.flush();
   }
 
   private restore(): void {
@@ -679,6 +682,12 @@ export class Browser {
     await wait(800); await shot('2b-shortcuts'); this.keymap.reset();
     ui('palette'); await wait(800); await shot('3-palette');
     ui('graph'); await wait(3500); await shot('4-graph');
+    const treeRoot = nodeId('https://en.wikipedia.org/wiki/Tree_(graph_theory)')!;
+    const snap = this.trail.snapshot();
+    const savedInfo = this.savedTrails.save('Graph theory dive', treeRoot, snap.nodes, snap.edges);
+    await this.ui.webContents.executeJavaScript("document.getElementById('graph-trails').click()");
+    await wait(800); await shot('4b-trails');
+    fs.writeFileSync(path.join(dir, 'trail.md'), trailToMarkdown(this.savedTrails.get(savedInfo.id)!));
     ui('graph'); await wait(500);
     // Glance: preview a link, then promote it into a split view beside the current page.
     await this.openGlance('https://en.wikipedia.org/wiki/Mycorrhizal_network', this.active!); await wait(3500); await shot('6-glance');
@@ -777,6 +786,41 @@ export class Browser {
       openUrl: (url: string) => {
         const open = this.tabs.find(t => t.url === url);
         if (open) this.activate(open.id); else this.newTab(url);
+      },
+      // Saved trails
+      saveTrail: (name: string, rootId: string) => {
+        const s = this.trail.snapshot();
+        return this.savedTrails.save(name.trim() || 'Untitled trail', rootId, s.nodes, s.edges);
+      },
+      listTrails: () => this.savedTrails.list(),
+      deleteTrail: (id: string) => this.savedTrails.remove(id),
+      renameTrail: (id: string, name: string) => this.savedTrails.rename(id, name.trim() || 'Untitled trail'),
+      reopenTrail: (id: string) => {
+        const t = this.savedTrails.get(id);
+        if (!t) return undefined;
+        const spaceId = Date.now().toString(36);
+        this.saved.data.spaces.push({ id: spaceId, name: t.name, icon: '🧭', color: '#4fd1c5' });
+        for (const n of subtree(t.rootId, t.nodes, t.edges).nodes) {
+          this.newTab(n.url, { spaceId, title: n.title, favicon: n.favicon, background: true, sleeping: true });
+        }
+        const first = this.spaceTabs(spaceId)[0];
+        this.switchSpace(spaceId);
+        if (first) this.activate(first.id);
+        return spaceId;
+      },
+      exportTrail: async (id: string) => {
+        const t = this.savedTrails.get(id);
+        if (!t) return undefined;
+        const r = await dialog.showSaveDialog(this.win, {
+          defaultPath: `${slugify(t.name)}.md`, filters: [{ name: 'Markdown', extensions: ['md'] }],
+        });
+        if (!r.filePath) return undefined;
+        fs.writeFileSync(r.filePath, trailToMarkdown(t));
+        return r.filePath;
+      },
+      copyTrailMarkdown: (id: string) => {
+        const t = this.savedTrails.get(id);
+        if (t) clipboard.writeText(trailToMarkdown(t));
       },
       // Security
       securityReport: () => this.securityReport(),

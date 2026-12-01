@@ -106,7 +106,10 @@ $<HTMLFormElement>('#urlform').onsubmit = e => {
 };
 
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && overlay) { e.preventDefault(); closeOverlay(); }
+  // The Save-trail dialog sits on top of the graph: Escape closes only it.
+  if (e.key === 'Escape' && trailDialog) { e.preventDefault(); hideTrailDialog(); }
+  else if (e.key === 'Escape' && !$('#graph-menu').classList.contains('hidden')) { hideGraphMenu(); }
+  else if (e.key === 'Escape' && overlay) { e.preventDefault(); closeOverlay(); }
   else if (e.key === 'Escape' && S?.glanceOpen) { e.preventDefault(); api.call('glanceClose'); }
 });
 
@@ -387,6 +390,9 @@ function closeOverlay() {
   for (const id of ['palette', 'graph', 'security', 'dialog']) $(`#${id}`).classList.add('hidden');
   graph?.stop();
   stopRecording?.();
+  trailDialog = false;
+  hideGraphMenu();
+  toggleTrails(false);
   overlay = null;
   api.call('setOverlay', false);
   renderSplitter();
@@ -398,6 +404,7 @@ type PItem = { label: string; sub?: string; fav?: string; run: () => void };
 const COMMANDS: [string, string, () => void][] = [
   ['New tab', 'newTab', () => { api.call('newTab'); focusUrl(); }],
   ['Open Trail Graph', 'graph', () => openGraph()],
+  ['Saved trails', '', () => { void openGraph().then(() => toggleTrails(true)); }],
   ['Open Security Center', 'security', () => openSecurity('site')],
   ['Check a password for breaches', '', () => openSecurity('breach')],
   ['Review site permissions', '', () => openSecurity('permissions')],
@@ -427,6 +434,8 @@ async function updatePalette() {
   if (q) items.push({ group: 'Go', label: `${/\s/.test(q) || !q.includes('.') ? 'Search for' : 'Open'} “${q}”`, run: () => api.call('newTab', q) });
   for (const t of r.tabs) items.push({ group: 'Open tabs', label: t.title, sub: t.url, fav: t.favicon, run: () => api.call('activateTab', t.id) });
   for (const h of r.history.filter(h => !r.tabs.some(t => t.url === h.url))) items.push({ group: 'From your trail', label: h.title, sub: h.url, fav: h.favicon, run: () => api.call('openUrl', h.url) });
+  const trails = (await api.call<TrailSummary[]>('listTrails')).filter(t => !q || t.name.toLowerCase().includes(q.toLowerCase())).slice(0, 5);
+  for (const t of trails) items.push({ group: 'Saved trails', label: `🧭 ${t.name}`, sub: `${t.count} pages`, run: () => void api.call('reopenTrail', t.id) });
   for (const [label, id, run] of COMMANDS) if (!q || label.toLowerCase().includes(q.toLowerCase())) items.push({ group: 'Commands', label, sub: hintFor(id), run });
   pItems = items; pSel = 0; drawPalette(items);
 }
@@ -450,7 +459,9 @@ let graph: TrailGraph | undefined;
 let graphRange: 'session' | 'week' | 'all' = 'session';
 async function openGraph() {
   showOverlay('graph');
-  graph ??= new TrailGraph($<HTMLCanvasElement>('#graph-canvas'), { colorFor: spaceColor, onOpen: url => { closeOverlay(); api.call('openUrl', url); } });
+  graph ??= new TrailGraph($<HTMLCanvasElement>('#graph-canvas'), {
+    colorFor: spaceColor, onOpen: url => { closeOverlay(); api.call('openUrl', url); }, onContext: showGraphMenu,
+  });
   await loadGraph();
   setTimeout(() => graph?.fit(), 900);
 }
@@ -472,6 +483,105 @@ document.querySelectorAll<HTMLButtonElement>('#graph-range button').forEach(b =>
 $('#graph-hubs').onchange = () => void loadGraph();
 $<HTMLInputElement>('#graph-search').oninput = e => graph?.setQuery((e.target as HTMLInputElement).value);
 $('#graph-close').onclick = closeOverlay;
+$('#graph-trails').onclick = () => toggleTrails();
+
+// ───────────────────────────── saved trails ─────────────────────────────
+interface TrailSummary { id: string; name: string; createdAt: number; count: number; rootTitle: string }
+let trailsOpen = false;
+let trailNotice = '';
+let trailDialog = false;   // the Save-trail dialog is up; #dialog is shown without leaving the graph overlay
+
+function toggleTrails(on = !trailsOpen) {
+  trailsOpen = on;
+  if (!on) trailNotice = '';
+  $('#trails-panel').classList.toggle('hidden', !on);
+  if (on) void renderTrails();
+}
+
+async function renderTrails() {
+  const list = await api.call<TrailSummary[]>('listTrails');
+  if (!trailsOpen) return;
+  const panel = $('#trails-panel');
+  panel.innerHTML = `<h3>Saved trails</h3>${trailNotice ? `<div class="trails-notice">${esc(trailNotice)}</div>` : ''}${list.length ? '' :
+    '<p class="muted">Right-click any page in the graph and choose “Save trail from here” to keep a research path.</p>'}`;
+  for (const t of list) {
+    const card = document.createElement('div');
+    card.className = 'trail-card';
+    card.innerHTML = `<b title="${esc(t.name)}">${esc(t.name)}</b>
+      <span class="muted">${t.count} pages · ${timeAgo(t.createdAt)}</span>
+      <div class="actions">
+        <button class="btn primary" data-act="reopen">Reopen</button>
+        <button class="btn" data-act="export">Export .md</button>
+        <button class="btn" data-act="copy">Copy MD</button>
+        <button class="btn danger" data-act="delete">Delete</button>
+      </div>`;
+    const act = (name: string) => card.querySelector<HTMLButtonElement>(`[data-act="${name}"]`)!;
+    act('reopen').onclick = async () => { await api.call('reopenTrail', t.id); closeOverlay(); };
+    act('export').onclick = () => void api.call('exportTrail', t.id);
+    const copy = act('copy');
+    copy.onclick = async () => {
+      await api.call('copyTrailMarkdown', t.id);
+      copy.textContent = 'Copied';
+      setTimeout(() => { copy.textContent = 'Copy MD'; }, 1500);
+    };
+    act('delete').onclick = async () => {
+      if (!confirm(`Delete “${t.name}”? This cannot be undone.`)) return;
+      await api.call('deleteTrail', t.id);
+      trailNotice = '';
+      void renderTrails();
+    };
+    panel.append(card);
+  }
+}
+
+interface GraphNodeInfo { id: string; url?: string; label: string; hub: boolean }
+function showGraphMenu(n: GraphNodeInfo, x: number, y: number) {
+  if (n.hub || !n.url) return;
+  const url = n.url;
+  const m = $('#graph-menu');
+  m.replaceChildren();
+  const item = (label: string, fn: () => void) => {
+    const b = document.createElement('button');
+    b.className = 'row'; b.textContent = label;
+    b.onclick = () => { hideGraphMenu(); fn(); };
+    m.append(b);
+  };
+  item('Save trail from here…', () => saveTrailDialog(n));
+  item('Open', () => { closeOverlay(); api.call('openUrl', url); });
+  item('Copy link', () => void navigator.clipboard.writeText(url));
+  m.style.left = `${Math.max(8, Math.min(x, innerWidth - 218))}px`;
+  m.style.top = `${Math.max(8, Math.min(y, innerHeight - 120))}px`;
+  m.classList.remove('hidden');
+  setTimeout(() => document.addEventListener('click', hideGraphMenu, { once: true }));
+}
+function hideGraphMenu() { $('#graph-menu').classList.add('hidden'); }
+
+function saveTrailDialog(n: GraphNodeInfo) {
+  const body = $('#dialog-body');
+  body.innerHTML = `<h3>Save trail from here</h3>
+    <input type="text" id="tr-name" maxlength="60" placeholder="Trail name" value="${esc(n.label.trim().slice(0, 60))}">
+    <p class="muted">Keeps this page and everything reached from it in the graph, so you can reopen the branch later as a space of sleeping tabs.</p>
+    <div class="actions"><button class="btn" id="tr-cancel">Cancel</button><button class="btn primary" id="tr-ok">Save</button></div>`;
+  const input = body.querySelector<HTMLInputElement>('#tr-name')!;
+  const save = async () => {
+    const name = input.value.trim().slice(0, 60);
+    hideTrailDialog();
+    try {
+      const r = await api.call<TrailSummary>('saveTrail', name, n.id);
+      trailNotice = `Saved “${r.name}” · ${r.count} pages`;
+    } catch {
+      trailNotice = 'Could not save this trail.';
+    }
+    toggleTrails(true);
+  };
+  body.querySelector<HTMLButtonElement>('#tr-ok')!.onclick = () => void save();
+  body.querySelector<HTMLButtonElement>('#tr-cancel')!.onclick = () => hideTrailDialog();
+  input.onkeydown = e => { if (e.key === 'Enter') void save(); };
+  trailDialog = true;
+  $('#dialog').classList.remove('hidden');
+  input.focus(); input.select();
+}
+function hideTrailDialog() { trailDialog = false; $('#dialog').classList.add('hidden'); }
 
 // ───────────────────────────── Security Center ─────────────────────────────
 type Sec = 'site' | 'protection' | 'permissions' | 'breach' | 'data' | 'shortcuts';
@@ -683,4 +793,7 @@ function spaceDialog(s?: Space) {
   showOverlay('dialog');
   name.focus();
 }
-$('#dialog').addEventListener('mousedown', e => { if (e.target === e.currentTarget) closeOverlay(); });
+$('#dialog').addEventListener('mousedown', e => {
+  if (e.target !== e.currentTarget) return;
+  if (trailDialog) hideTrailDialog(); else closeOverlay();
+});

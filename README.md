@@ -20,6 +20,11 @@ Every page you visit is a node, and every "came from" is an edge. Following a li
 - Filter by this session, the last 7 days, or all time; search to highlight
 - Drag, zoom and pan. All data stays on your device.
 
+### 🧭 Saved Trails
+Right-click any page in the graph and choose **Save trail from here** to keep that research path: the page plus everything you reached from it. Reopen it later as its own space of lazily loaded tabs, or **export it as a Markdown tree** to paste into Obsidian or your notes.
+
+<p align="center"><img src="docs/screenshots/saved-trails.png" width="70%" alt="Saved trails"></p>
+
 ### 🛡️ Security Center
 One panel for everyday users and for IT.
 
@@ -119,7 +124,7 @@ Put it at `/etc/arbor/policies.json` (system) or `~/.config/Arbor/policies.json`
 ```bash
 npm install
 npm start          # build + run
-npm test           # phishing-detector + shortcut unit tests
+npm test           # phishing detector, shortcuts, trails (61 tests)
 npm run typecheck
 npm run dist       # AppImage → release/
 ARBOR_SELFTEST=/tmp/arbor-shots npm start   # scripted UI run in a throwaway profile
@@ -129,7 +134,8 @@ scripts/composite.sh /tmp/arbor-shots        # stitch captured layers into full-
 ## Roadmap
 
 - **v0.2:** ~~split view~~ ✅, ~~Glance~~ ✅, ~~editable shortcuts~~ ✅, saved trails, policy-managed extension allowlist
-- **v0.3:** Chrome extension loading, Windows and macOS builds, auto-update, saved-trail library
+- **v0.3:** ~~saved trails~~ ✅, ~~Windows and macOS builds~~ ✅
+- **v0.4:** Chrome extensions (Web Store installs) with an extension-permission security audit, auto-update
 - **Later:** end-to-end encrypted sync, shareable trails
 
 ## License

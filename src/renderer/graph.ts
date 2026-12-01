@@ -16,6 +16,7 @@ interface E { a: N; b: N; hub?: boolean; kind?: string }
 export interface GraphOptions {
   colorFor: (spaceId: string) => string;
   onOpen: (url: string) => void;
+  onContext?: (node: { id: string; url?: string; label: string; hub: boolean }, clientX: number, clientY: number) => void;
 }
 
 export class TrailGraph {
@@ -37,6 +38,11 @@ export class TrailGraph {
     canvas.parentElement!.appendChild(this.tip);
     canvas.addEventListener('wheel', e => this.onWheel(e), { passive: false });
     canvas.addEventListener('pointerdown', e => this.onDown(e));
+    canvas.addEventListener('contextmenu', e => {
+      e.preventDefault();
+      const n = this.pick(e);
+      if (n && this.opts.onContext) this.opts.onContext({ id: n.id, url: n.url, label: n.label, hub: !!n.hub }, e.clientX, e.clientY);
+    });
     window.addEventListener('pointermove', e => this.onMove(e));
     window.addEventListener('pointerup', e => this.onUp(e));
     new ResizeObserver(() => this.resize()).observe(canvas);
@@ -197,7 +203,7 @@ export class TrailGraph {
     return { x: (e.clientX - r.left - this.ox) / this.scale, y: (e.clientY - r.top - this.oy) / this.scale };
   }
 
-  private pick(e: PointerEvent): N | undefined {
+  private pick(e: { clientX: number; clientY: number }): N | undefined {
     const p = this.toWorld(e);
     let best: N | undefined, bd = Infinity;
     for (const n of this.nodes) {
@@ -220,6 +226,8 @@ export class TrailGraph {
   }
 
   private onDown(e: PointerEvent): void {
+    // Only the primary button drags or opens; right-click is reserved for the context menu.
+    if (e.button !== 0) return;
     this.moved = 0;
     this.last = { x: e.clientX, y: e.clientY };
     this.drag = this.pick(e);

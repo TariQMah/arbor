@@ -70,11 +70,14 @@
         <button data-range="all">All</button>
       </div>
       <label class="check"><input type="checkbox" id="graph-hubs" checked> Group by site</label>
+      <button class="ghost" id="graph-trails">Trails</button>
       <button class="ghost" id="graph-close">Close <kbd>Esc</kbd></button>
     </header>
     <div class="graph-body"><canvas id="graph-canvas"></canvas>
       <div class="graph-empty hidden">Your trail starts here. Browse a little, then come back. Every link you follow grows a branch.</div>
       <div class="graph-legend"><span><i class="solid"></i>followed link</span><span><i class="dashed"></i>opened in new tab</span><span><i class="ring"></i>open tab</span></div>
+      <aside id="trails-panel" class="hidden"></aside>
+      <div id="graph-menu" class="modal hidden"></div>
     </div>
   </div>
 
