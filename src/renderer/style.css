@@ -68,6 +68,11 @@ img.fav { background: none; }
 .tab .riskdot { width: 6px; height: 6px; border-radius: 50%; background: var(--danger); flex: none; }
 
 footer { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 8px; }
+#ext-actions { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; }
+#ext-actions:empty { display: none; }
+#ext-actions button { width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center; }
+#ext-actions button:hover { background: var(--line); }
+#ext-actions img { width: 18px; height: 18px; }
 #spaces { display: flex; gap: 4px; justify-content: center; flex-wrap: wrap; }
 .space { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; font-size: 15px; opacity: .5; filter: grayscale(.6); position: relative; }
 .space:hover { opacity: .9; filter: none; background: var(--line); }

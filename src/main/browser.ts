@@ -81,6 +81,8 @@ export class Browser {
   private stateTimer?: NodeJS.Timeout;
   /** Glance: a floating preview of a link over a dimmed snapshot of the current page. */
   private glance?: { view: WebContentsView; spaceId: string; opener: string; prevUrl?: string; url: string; title: string; favicon?: string; loading: boolean };
+  /** Toolbar popup of an extension action, floating beside the sidebar button that opened it. */
+  private popup?: { view: WebContentsView; id: string; anchor: { x: number; y: number; width: number; height: number } };
   /** Split view: two tabs of the same space side by side. ratio = left pane share. */
   private split?: { a: number; b: number; ratio: number };
 
@@ -129,7 +131,7 @@ export class Browser {
     void this.ui.webContents.loadFile(path.join(uiDir, 'index.html'));
     this.ui.webContents.once('did-finish-load', () => { this.win.show(); this.pushState(); });
 
-    this.win.on('resize', () => this.layout());
+    this.win.on('resize', () => { this.closePopup(); this.layout(); });
     this.win.on('maximize', () => this.pushState());
     this.win.on('unmaximize', () => this.pushState());
     this.win.on('closed', () => void this.shutdown());
@@ -137,6 +139,7 @@ export class Browser {
     this.extensions = new ExtensionHost({
       isAllowed: id => isExtensionAllowed(id, this.policy),
       beforeInstall: req => this.confirmInstall(req),
+      onChange: () => { if (!this.ui.webContents.isDestroyed()) this.ui.webContents.send('extensions'); },
     });
 
     this.registerIpc();
@@ -433,10 +436,13 @@ export class Browser {
       this.glance.view.setBounds(this.glanceRect());
       this.glance.view.setVisible(!this.overlay);
     }
+    // Tabs woken after the popup opened are added on top of it; re-adding moves the popup back to the top.
+    if (this.popup) this.win.contentView.addChildView(this.popup.view);
   }
 
   // ───────────────────────────── glance ─────────────────────────────
   private async openGlance(url: string, from: Tab): Promise<void> {
+    this.closePopup();
     if (this.glance) this.closeGlance();
     // Snapshot the current page so it can sit dimmed behind the preview.
     let backdrop = '';
@@ -468,6 +474,80 @@ export class Browser {
     this.ui.webContents.send('glance', { open: true, backdrop, rect: this.glanceRect(), url, title: '', loading: true });
     void wc.loadURL(url).catch(() => {});
     wc.focus();
+  }
+
+  // ───────────────────────────── extension toolbar popups ─────────────────────────────
+  /**
+   * Opens an extension's toolbar popup as a WebContentsView above the page, next to the sidebar button
+   * (anchor = the button's rect in window coordinates). An extension without a popup opens its options page.
+   */
+  openActionPopup(id: string, anchor: { x: number; y: number; width: number; height: number }): void {
+    this.closePopup();
+    const action = this.extensions.actions().find(a => a.id === id);
+    if (!action) return;
+    const box = { x: Number(anchor.x) || 0, y: Number(anchor.y) || 0, width: Number(anchor.width) || 0, height: Number(anchor.height) || 0 };
+    if (!action.popup) {
+      const options = optionsUrlOf(id, this.extensions.manifest(id));
+      if (options) this.newTab(options, { spaceId: this.activeSpaceId });
+      return;
+    }
+    const spaceId = this.activeSpaceId;
+    const partition = `persist:space-${spaceId}`;
+    this.prepareSession(session.fromPartition(partition), spaceId);
+    const view = new WebContentsView({
+      webPreferences: { partition, sandbox: true, contextIsolation: true, nodeIntegration: false, enablePreferredSizeMode: true },
+    });
+    view.setBorderRadius(10);
+    view.setBackgroundColor('#ffffff');
+    const p = { view, id, anchor: box };
+    this.popup = p;
+    const live = () => this.popup === p;
+    const wc = view.webContents;
+    this.win.contentView.addChildView(view);
+    this.placePopup(320, 420);
+    wc.on('before-input-event', (e, input) => { if (live()) this.onInput(e, input, wc); });
+    wc.on('blur', () => { if (live()) this.closePopup(); });
+    wc.on('render-process-gone', () => { if (live()) this.closePopup(); });
+    if (process.env.ARBOR_SELFTEST) wc.on('console-message', (...args: unknown[]) => console.log('[popup console]', JSON.stringify(args).slice(0, 400)));
+    wc.on('destroyed', () => { if (live()) this.popup = undefined; });
+    wc.on('preferred-size-changed', (_e, size) => {
+      if (live()) this.placePopup(clamp(Math.round(size.width), 40, 800), clamp(Math.round(size.height), 40, 600));
+    });
+    wc.setWindowOpenHandler(({ url }) => {
+      if (live() && (/^https?:/.test(url) || url.startsWith('chrome-extension:'))) this.newTab(url, { spaceId: this.activeSpaceId });
+      return { action: 'deny' };
+    });
+    wc.on('will-navigate', (e, url) => {
+      if (url.startsWith('chrome-extension:')) return;
+      e.preventDefault();
+      if (live() && /^https?:/.test(url)) { this.newTab(url, { spaceId: this.activeSpaceId }); this.closePopup(); }
+    });
+    void wc.loadURL(`chrome-extension://${id}/${(action.popup).replace(/^\/+/, '')}`).catch(() => { /* surfaced via did-fail-load */ });
+    wc.focus();
+  }
+
+  /** Sizes and places the popup so its bottom edge lines up with the button, staying inside the window. */
+  private placePopup(width: number, height: number): void {
+    const p = this.popup;
+    if (!p) return;
+    const { width: W, height: H } = this.win.getContentBounds();
+    const w = Math.min(width, Math.max(40, W - 16));
+    const h = Math.min(height, Math.max(40, H - 16));
+    // Open just right of the sidebar (or right of the button when the sidebar is hidden/peeking).
+    const sidebarEdge = this.settings.data.compact && !this.peek ? 0 : SIDEBAR;
+    const x = clamp(Math.max(p.anchor.x + p.anchor.width, sidebarEdge) + 10, 8, W - w - 8);
+    const y = clamp(p.anchor.y + p.anchor.height - h, 8, H - h - 8);
+    p.view.setBounds({ x, y, width: w, height: h });
+  }
+
+  /** Closes the popup. `refocus` returns keyboard focus to the active page (used for Escape). */
+  closePopup(refocus = false): void {
+    const p = this.popup;
+    if (!p) return;
+    this.popup = undefined;
+    this.win.contentView.removeChildView(p.view);
+    if (!p.view.webContents.isDestroyed()) p.view.webContents.close();
+    if (refocus && !this.overlay && !this.glance) this.active?.view?.webContents.focus();
   }
 
   private sendGlance(): void {
@@ -518,6 +598,7 @@ export class Browser {
   // ───────────────────────────── keyboard ─────────────────────────────
   private onInput(e: Electron.Event, i: Input, src?: WebContents): void {
     if (i.type !== 'keyDown') return;
+    if (this.popup && src === this.popup.view.webContents && i.key === 'Escape') { e.preventDefault(); this.closePopup(true); return; }
     if (this.glance && src === this.glance.view.webContents) {
       if (i.key === 'Escape') { e.preventDefault(); this.closeGlance(); return; }
       if ((i.control || i.meta) && i.key === 'Enter') { e.preventDefault(); this.promoteGlance(i.shift); return; }
@@ -584,6 +665,7 @@ export class Browser {
 
   // ───────────────────────────── spaces ─────────────────────────────
   switchSpace(id: string): void {
+    this.closePopup();
     this.closeGlance();
     if (!this.saved.data.spaces.some(s => s.id === id)) return;
     this.saved.data.activeSpaceId = id;
@@ -686,8 +768,9 @@ export class Browser {
    */
   async shutdown(timeoutMs = 3000): Promise<void> {
     this.persistAll();
-    const pages = [this.glance?.view.webContents, ...this.tabs.map(t => t.view?.webContents), this.ui.webContents]
+    const pages = [this.popup?.view.webContents, this.glance?.view.webContents, ...this.tabs.map(t => t.view?.webContents), this.ui.webContents]
       .filter((wc): wc is WebContents => !!wc && !wc.isDestroyed());
+    this.popup = undefined;
     this.glance = undefined;
     const gone = pages.map(wc => new Promise<void>(r => { wc.once('destroyed', () => r()); wc.close({ waitForBeforeUnload: false }); }));
     await Promise.race([Promise.all(gone), new Promise(r => setTimeout(r, timeoutMs))]);
@@ -722,6 +805,7 @@ export class Browser {
       await save(this.ui.webContents, `${name}.ui.png`, this.ui.getBounds());
       for (const [i, t] of this.tabs.entries()) if (t.view?.getVisible()) await save(t.view.webContents, `${name}.p${i}.png`, t.view.getBounds());
       if (this.glance?.view.getVisible()) await save(this.glance.view.webContents, `${name}.glance.png`, this.glance.view.getBounds());
+      if (this.popup?.view.getVisible()) await save(this.popup.view.webContents, `${name}.popup.png`, this.popup.view.getBounds());
       fs.writeFileSync(path.join(dir, `${name}.json`), JSON.stringify({ scale: screen.getPrimaryDisplay().scaleFactor, layers }));
     };
     const ui = (c: string) => this.ui.webContents.send('command', c);
@@ -760,6 +844,18 @@ export class Browser {
       ui('security'); await wait(800);
       await this.ui.webContents.executeJavaScript("document.querySelector('[data-sec=extensions]').click()");
       await wait(1000); await shot('9-extensions');
+      // Toolbar popup: close the Security Center, then open Dark Reader's popup from a sidebar-sized anchor.
+      ui('security'); await wait(800);
+      // Popup host check with a fixture extension we control (Dark Reader's own popup needs
+      // chrome.extension.isAllowedFileSchemeAccess, which Electron doesn't implement).
+      const fixture = await ses.extensions.loadExtension(path.join(app.getAppPath(), 'test', 'fixtures', 'popup-extension'));
+      await wait(800);
+      const btn = await this.ui.webContents.executeJavaScript(
+        `(() => { const b = [...document.querySelectorAll('#ext-actions button')].find(x => x.title.includes('Arbor popup test')); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`);
+      console.log('[selftest] popup button in sidebar: ' + JSON.stringify(btn));
+      this.openActionPopup(fixture.id, btn ?? { x: 20, y: 560, width: 28, height: 28 });
+      await wait(2500); await shot('10-popup');
+      this.closePopup();
     } catch (err) {
       console.log('[selftest] extension error: ' + (err instanceof Error ? err.stack ?? err.message : String(err)));
     }
@@ -833,7 +929,10 @@ export class Browser {
       splitWith: (id: number) => this.splitWith(id),
       unsplit: () => this.unsplit(),
       setSplitRatio: (r: number) => { if (this.split) { this.split.ratio = Math.min(0.8, Math.max(0.2, r)); this.layout(); } },
-      setOverlay: (on: boolean) => { this.overlay = on; this.layout(); if (!on) this.active?.view?.webContents.focus(); },
+      setOverlay: (on: boolean) => { if (on) this.closePopup(); this.overlay = on; this.layout(); if (!on) this.active?.view?.webContents.focus(); },
+      listActions: () => this.extensions.actions(),
+      openActionPopup: (id: string, rect: { x: number; y: number; width: number; height: number }) => this.openActionPopup(id, rect),
+      closePopup: () => this.closePopup(true),
       setTopInset: (px: number) => { this.topInset = Math.max(0, Math.min(200, px)); this.layout(); },
       setPeek: (on: boolean) => { this.peek = on; this.layout(); },
       toggleCompact: () => this.toggleCompact(),
@@ -1023,6 +1122,7 @@ function optionsUrlOf(id: string, m: ExtManifest | undefined): string | undefine
   return typeof page === 'string' && page ? `chrome-extension://${id}/${page.replace(/^\/+/, '')}` : undefined;
 }
 function hostOf(u: string): string { try { return new URL(u).hostname; } catch { return ''; } }
+function clamp(v: number, lo: number, hi: number): number { return Math.max(lo, Math.min(hi, v)); }
 function prettyUrl(u: string): string {
   if (u.startsWith(NEWTAB)) return 'New Tab';
   try { const x = new URL(u); return x.hostname.replace(/^www\./, '') + (x.pathname === '/' ? '' : x.pathname); } catch { return u; }

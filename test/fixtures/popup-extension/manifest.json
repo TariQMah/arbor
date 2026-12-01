@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "Arbor Popup Test",
+  "version": "1.0.0",
+  "description": "Fixture used by Arbor's self-test to verify extension toolbar popups.",
+  "permissions": ["storage"],
+  "action": { "default_title": "Arbor popup test", "default_popup": "popup.html" }
+}

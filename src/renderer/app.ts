@@ -124,7 +124,9 @@ api.on('command', (c: string) => {
 });
 api.on('permission', (p: PermissionPrompt) => { permQueue.push(p); renderBanners(); });
 api.on('find', (r: { active: number; matches: number }) => { find.active = r.active; find.matches = r.matches; renderBanners(); });
+api.on('extensions', () => { void renderActions(); });
 void api.call<State>('getState').then(s => { S = s; render(); });
+void renderActions();
 
 function peek() { document.body.classList.add('peek'); api.call('setPeek', true); }
 
@@ -279,6 +281,34 @@ function renderTabs(tabs: TabInfo[]) {
   }));
   root.ondragover = e => { if (dragId !== null && e.target === root) e.preventDefault(); };
   root.ondrop = e => { if (dragId !== null && e.target === root) api.call('moveTab', dragId, null); };
+}
+
+// Extension toolbar buttons (sidebar footer). Click opens the popup; right-click opens the Extensions tab.
+interface ExtAction { id: string; name: string; title: string; icon?: string; popup?: string }
+async function renderActions() {
+  const root = $('#ext-actions');
+  const actions = await api.call<ExtAction[]>('listActions').catch(() => [] as ExtAction[]);
+  const buttons = actions.map(a => {
+    const b = document.createElement('button');
+    b.title = a.title;
+    b.setAttribute('aria-label', a.title);
+    if (a.icon) {
+      const img = document.createElement('img'); img.src = a.icon; img.alt = '';
+      img.onerror = () => img.replaceWith(badge(a.name)); b.append(img);
+    } else b.append(badge(a.name));
+    b.onclick = () => {
+      const r = b.getBoundingClientRect();
+      void api.call('openActionPopup', a.id, { x: r.x, y: r.y, width: r.width, height: r.height });
+    };
+    b.oncontextmenu = e => { e.preventDefault(); openSecurity('extensions'); };
+    return b;
+  });
+  root.replaceChildren(...buttons);
+}
+function badge(name: string): HTMLElement {
+  const s = document.createElement('span'); s.className = 'fav';
+  s.textContent = (name.trim()[0] ?? '•').toUpperCase();
+  return s;
 }
 
 function renderSpaces() {
