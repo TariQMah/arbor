@@ -39,7 +39,8 @@ One panel for everyday users and for IT.
 | **Risky download warning** | Executables trigger a confirmation that flags insecure or suspicious sources |
 | **Isolated spaces** | Each space is its own cookie jar (container), so Work logins never see Personal browsing |
 | **Enterprise policies** | `/etc/arbor/policies.json` locks settings and blocks domains; updates never overwrite it |
-| **Exportable report** | A JSON security report for audits |
+| **Extension audit** | Plain-language risk rating for every installed extension; enterprise allowlist/blocklist |
+| **Exportable report** | A JSON security report for audits, including extensions |
 
 <p align="center"><img src="docs/screenshots/phishing-block.png" width="49%" alt="Phishing block"> <img src="docs/screenshots/security-center.png" width="49%" alt="Security Center"></p>
 
@@ -47,6 +48,13 @@ One panel for everyday users and for IT.
 **Shift-click** any link, or right-click and choose *Open Link in Glance*, to preview it in a floating window over a dimmed snapshot of your page. Press `Ctrl+Enter` to promote it to a real tab without reloading (the most-upvoted Zen request), `Ctrl+Shift+Enter` to open it **side by side**, or `Esc` to dismiss. Split any two tabs with `Ctrl+Shift+E` and drag the divider to resize.
 
 <p align="center"><img src="docs/screenshots/glance.png" width="49%" alt="Glance preview"> <img src="docs/screenshots/split-view.png" width="49%" alt="Split view"></p>
+
+### 🧩 Chrome extensions, audited
+Install extensions straight from the **Chrome Web Store**, something Firefox-based browsers like Zen can't do. Before anything installs, Arbor shows in plain language what the extension will be able to do. **Security Center → Extensions** rates every installed extension as high, medium or low risk: *"Read and change all your data on every website"* or *"Read your browsing history"*, not raw permission names. Admins can set `extensionAllowlist`, `extensionBlocklist` or `extensionInstallBlocked` in `policies.json`.
+
+<p align="center"><img src="docs/screenshots/extensions.png" width="70%" alt="Extension audit"></p>
+
+> **Beta limits:** extensions that work by changing pages work well (Dark Reader, site customizers, many productivity tools). Extensions that depend on a **toolbar popup**, such as most password managers, are limited for now. Electron also lacks `declarativeNetRequest`, so MV3 ad blockers won't run, but Arbor's built-in shield covers that. See [ADR-002](docs/ADR-002-extensions.md).
 
 ### ✨ Zen-class UX
 Vertical tabs with pinned favicons, drag to reorder, **spaces** with emoji and color (the whole UI tints to match), **compact mode** (`Ctrl+\`, hover the left edge to peek), a **command palette** (`Ctrl+K`) over tabs, trail history and commands, **tab sleep** (idle tabs unload after 30 minutes; restored sessions load lazily), find in page, audio indicators and mute, and space export/import.
@@ -113,6 +121,8 @@ Main process (src/main)
   "phishingProtection": true,
   "blockedDomains": ["example-gambling.com"],
   "disableDevTools": true,
+  "extensionBlocklist": ["<extension-id>"],
+  "extensionInstallBlocked": false,
   "homepage": "https://intranet.acme.example"
 }
 ```
@@ -124,7 +134,7 @@ Put it at `/etc/arbor/policies.json` (system) or `~/.config/Arbor/policies.json`
 ```bash
 npm install
 npm start          # build + run
-npm test           # phishing detector, shortcuts, trails (61 tests)
+npm test           # phishing detector, shortcuts, trails, extension risk (75 tests)
 npm run typecheck
 npm run dist       # AppImage → release/
 ARBOR_SELFTEST=/tmp/arbor-shots npm start   # scripted UI run in a throwaway profile
@@ -135,7 +145,8 @@ scripts/composite.sh /tmp/arbor-shots        # stitch captured layers into full-
 
 - **v0.2:** ~~split view~~ ✅, ~~Glance~~ ✅, ~~editable shortcuts~~ ✅, saved trails, policy-managed extension allowlist
 - **v0.3:** ~~saved trails~~ ✅, ~~Windows and macOS builds~~ ✅
-- **v0.4:** Chrome extensions (Web Store installs) with an extension-permission security audit, auto-update
+- **v0.4:** ~~Chrome extensions (Web Store installs) with an extension-permission audit~~ ✅
+- **v0.5:** toolbar popups for extensions, auto-update, code signing
 - **Later:** end-to-end encrypted sync, shareable trails
 
 ## License

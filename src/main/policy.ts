@@ -16,6 +16,9 @@ export interface Policy {
   homepage?: string;
   blockedDomains?: string[];
   disableDevTools?: boolean;
+  extensionAllowlist?: string[];
+  extensionBlocklist?: string[];
+  extensionInstallBlocked?: boolean;
 }
 
 export const POLICY_SETTING_KEYS = ['httpsOnly', 'blockTrackers', 'phishingProtection', 'searchEngine'] as const;

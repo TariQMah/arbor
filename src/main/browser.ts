@@ -16,7 +16,8 @@ import { pwnedCount } from './security/breach';
 import { loadPolicy, isDomainBlocked, POLICY_SETTING_KEYS, type Policy } from './policy';
 import { Keymap } from './keymap';
 import { accelFrom, COMMANDS } from '../shared/accel';
-import { ExtensionHost } from './extensions';
+import { ExtensionHost, type ExtManifest, type InstallRequest } from './extensions';
+import { classifyManifest, isExtensionAllowed } from '../shared/extension-risk';
 
 const SIDEBAR = 264;
 const PAD = 8;
@@ -133,7 +134,10 @@ export class Browser {
     this.win.on('unmaximize', () => this.pushState());
     this.win.on('closed', () => void this.shutdown());
 
-    this.extensions = new ExtensionHost();
+    this.extensions = new ExtensionHost({
+      isAllowed: id => isExtensionAllowed(id, this.policy),
+      beforeInstall: req => this.confirmInstall(req),
+    });
 
     this.registerIpc();
     this.restore();
@@ -247,7 +251,7 @@ export class Browser {
   private resolveInput(input: string): string {
     const s = input.trim();
     if (!s) return NEWTAB;
-    if (/^(https?|file|arbor|about|chrome|view-source):/i.test(s)) return s;
+    if (/^(https?|file|arbor|about|chrome|chrome-extension|view-source):/i.test(s)) return s;
     if (/^(localhost|\d{1,3}(\.\d{1,3}){3}|\[[0-9a-f:]+\])(:\d+)?(\/|$)/i.test(s)) return `http://${s}`;
     if (!/\s/.test(s) && /^[^\s/]+\.[a-z]{2,}(:\d+)?(\/.*)?$/i.test(s)) return `https://${s}`;
     const tpl = SEARCH_ENGINES[this.setting('searchEngine')] ?? SEARCH_ENGINES.duckduckgo;
@@ -287,7 +291,7 @@ export class Browser {
       }
       return { action: 'deny' };
     });
-    wc.on('will-navigate', (e, url) => { if (!/^(https?|arbor):/.test(url)) e.preventDefault(); });
+    wc.on('will-navigate', (e, url) => { if (!/^(https?|arbor|chrome-extension):/.test(url)) e.preventDefault(); });
     if (this.policy.disableDevTools) wc.on('devtools-opened', () => wc.closeDevTools());
   }
 
@@ -303,7 +307,7 @@ export class Browser {
       if (url.startsWith('https:')) tab.httpsFrom = undefined;
     }
     tab.risk = /^https?:/.test(url) ? analyzeHost(hostOf(url)) : undefined;
-    if (!url.startsWith('arbor:')) {
+    if (!url.startsWith('arbor:') && !url.startsWith('chrome-extension:')) {
       this.trail.visit(url, tab.view?.webContents.getTitle() ?? '', tab.spaceId, from, kind);
       tab.prevUrl = url;
     }
@@ -600,6 +604,37 @@ export class Browser {
     this.ui.webContents.send('permission', req);
   }
 
+  // ───────────────────────────── extensions ─────────────────────────────
+  /** Installed extensions with their permission audit (for the UI and reports). */
+  private extensionRows() {
+    return this.extensions.list().map(e => {
+      const m = e.manifest as ExtManifest | undefined;
+      return {
+        id: e.id, name: e.name, version: e.version, description: m?.description,
+        optionsUrl: optionsUrlOf(e.id, m), ...classifyManifest(m ?? {}),
+      };
+    });
+  }
+
+  /** Called by the Web Store installer before any extension is added. */
+  private async confirmInstall(req: InstallRequest): Promise<boolean> {
+    if (!isExtensionAllowed(req.id, this.policy)) {
+      await dialog.showMessageBox(this.win, {
+        type: 'warning', buttons: ['OK'],
+        message: `“${req.name}” is blocked by ${this.policy.organization ?? 'your organization'}`,
+      });
+      return false;
+    }
+    const { level, findings } = classifyManifest(req.manifest);
+    const choice = await dialog.showMessageBox(this.win, {
+      type: level === 'high' ? 'warning' : 'question', title: 'Add extension',
+      message: `Add “${req.name}” to Arbor?`,
+      detail: `It will be able to:\n• ${findings.map(f => f.plain).join('\n• ')}\n\nRisk: ${level.toUpperCase()}`,
+      buttons: ['Cancel', 'Add extension'], defaultId: 0, cancelId: 0,
+    });
+    return choice.response === 1;
+  }
+
   // ───────────────────────────── state & persistence ─────────────────────────────
   private pushState(): void {
     clearTimeout(this.stateTimer);
@@ -628,6 +663,7 @@ export class Browser {
         phishingProtection: this.setting('phishingProtection'), searchEngine: this.setting('searchEngine') },
       locked: this.lockedKeys(),
       organization: this.policy.organization,
+      extensionInstallBlocked: !!this.policy.extensionInstallBlocked,
       shield: { ready: !!this.shield.blocker, total: this.shield.totalBlocked },
       split: this.split,
       glanceOpen: !!this.glance,
@@ -721,6 +757,9 @@ export class Browser {
       console.log('[selftest] extensions: ' + JSON.stringify(ses.extensions.getAllExtensions().map(e => ({ name: e.name, id: e.id, version: e.version }))));
       this.navigate('https://en.wikipedia.org/wiki/Mycelium'); await wait(4000);
       await shot('8-extension');
+      ui('security'); await wait(800);
+      await this.ui.webContents.executeJavaScript("document.querySelector('[data-sec=extensions]').click()");
+      await wait(1000); await shot('9-extensions');
     } catch (err) {
       console.log('[selftest] extension error: ' + (err instanceof Error ? err.stack ?? err.message : String(err)));
     }
@@ -854,6 +893,14 @@ export class Browser {
       },
       // Security
       securityReport: () => this.securityReport(),
+      // Extensions
+      listExtensions: () => this.extensionRows(),
+      uninstallExtension: (id: string) => this.extensions.uninstall(id),
+      openExtensionOptions: (id: string) => {
+        const url = optionsUrlOf(id, this.extensions.manifest(id));
+        if (url) this.newTab(url);
+      },
+      openWebStore: () => this.newTab('https://chromewebstore.google.com/'),
       setSetting: (key: keyof Settings, value: never) => {
         if (this.lockedKeys().includes(key)) return;
         (this.settings.data as unknown as Record<string, unknown>)[key] = value;
@@ -914,6 +961,7 @@ export class Browser {
           policy: { sources: this.policySources, ...this.policy },
           settings: this.state().settings, trackersBlockedThisSession: this.shield.totalBlocked,
           permissions: this.perms.all(),
+          extensions: this.extensionRows().map(({ id, name, version, level, findings }) => ({ id, name, version, level, findings })),
           openTabs: this.tabs.map(t => ({ url: t.url, risk: t.risk?.level ?? 'n/a', reasons: t.risk?.reasons ?? [] })),
         };
         fs.writeFileSync(r.filePath, JSON.stringify(report, null, 2));
@@ -964,11 +1012,16 @@ export class Browser {
       sitePermissions: granted,
       permissions: this.perms.all(),
       totalBlocked: this.shield.totalBlocked,
+      extensions: this.extensionRows().map(({ id, name, version, level, findings }) => ({ id, name, version, level, findings })),
       policy: { organization: this.policy.organization, sources: this.policySources, keys: Object.keys(this.policy) },
     };
   }
 }
 
+function optionsUrlOf(id: string, m: ExtManifest | undefined): string | undefined {
+  const page = (m?.options_ui as { page?: unknown } | undefined)?.page ?? m?.options_page;
+  return typeof page === 'string' && page ? `chrome-extension://${id}/${page.replace(/^\/+/, '')}` : undefined;
+}
 function hostOf(u: string): string { try { return new URL(u).hostname; } catch { return ''; } }
 function prettyUrl(u: string): string {
   if (u.startsWith(NEWTAB)) return 'New Tab';

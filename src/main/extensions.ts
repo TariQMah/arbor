@@ -25,14 +25,21 @@ export class ExtensionHost {
   readonly extensionsPath = path.join(app.getPath('userData'), 'Extensions');
   private sessions = new Set<Session>();
 
-  constructor(private opts: { beforeInstall?: (req: InstallRequest) => Promise<boolean> } = {}) {}
+  constructor(private opts: {
+    /** Policy gate: extensions that fail it are removed as soon as they load. */
+    isAllowed?: (id: string) => boolean;
+    beforeInstall?: (req: InstallRequest) => Promise<boolean>;
+  } = {}) {}
 
   /** Called once per space session: enables Web Store installs and loads the shared installed set. */
   attach(ses: Session): void {
     if (this.sessions.has(ses)) return;
     const primary = this.sessions.size === 0;
     this.sessions.add(ses);
-    ses.extensions.on('extension-loaded', (_e, ext) => this.mirror(ext, ses));
+    ses.extensions.on('extension-loaded', (_e, ext) => {
+      if (this.opts.isAllowed && !this.opts.isAllowed(ext.id)) { ses.extensions.removeExtension(ext.id); return; }
+      this.mirror(ext, ses);
+    });
     // Only the primary session runs the background updater, so updates aren't fetched N times.
     void installChromeWebStore({
       session: ses, extensionsPath: this.extensionsPath, autoUpdate: primary,
@@ -46,6 +53,11 @@ export class ExtensionHost {
   list(): Extension[] {
     const first = this.sessions.values().next().value as Session | undefined;
     return first ? first.extensions.getAllExtensions() : [];
+  }
+
+  /** The loaded manifest of an installed extension, if any. */
+  manifest(id: string): ExtManifest | undefined {
+    return this.list().find(e => e.id === id)?.manifest as ExtManifest | undefined;
   }
 
   /** Install from the Chrome Web Store into every attached space session (one download, shared dir). */

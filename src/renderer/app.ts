@@ -13,7 +13,7 @@ interface State {
   spaces: Space[]; activeSpaceId: string; activeTabId?: number; tabs: TabInfo[];
   settings: { httpsOnly: boolean; blockTrackers: boolean; phishingProtection: boolean; searchEngine: string; compact: boolean; siteAllowlist: string[]; httpsExceptions: string[] };
   split?: { a: number; b: number; ratio: number }; glanceOpen: boolean;
-  locked: string[]; organization?: string; shield: { ready: boolean; total: number }; maximized: boolean; platform: string;
+  locked: string[]; organization?: string; extensionInstallBlocked?: boolean; shield: { ready: boolean; total: number }; maximized: boolean; platform: string;
 }
 interface PermissionPrompt { id: number; origin: string; permission: string; detail: string }
 declare global {
@@ -414,6 +414,8 @@ const COMMANDS: [string, string, () => void][] = [
   ['Export spaces', '', () => api.call('exportSpaces')],
   ['Import spaces', '', () => api.call('importSpaces')],
   ['Export security report', '', () => api.call('exportReport')],
+  ['Manage extensions', '', () => openSecurity('extensions')],
+  ['Chrome Web Store', '', () => api.call('openWebStore')],
   ['Find in page', 'find', () => openFind()],
 ];
 const hintFor = (id: string) => (id && id in keymapCache ? formatAccel(keymapCache[id]!) : '');
@@ -584,7 +586,7 @@ function saveTrailDialog(n: GraphNodeInfo) {
 function hideTrailDialog() { trailDialog = false; $('#dialog').classList.add('hidden'); }
 
 // ───────────────────────────── Security Center ─────────────────────────────
-type Sec = 'site' | 'protection' | 'permissions' | 'breach' | 'data' | 'shortcuts';
+type Sec = 'site' | 'protection' | 'permissions' | 'extensions' | 'breach' | 'data' | 'shortcuts';
 let secTab: Sec = 'site';
 interface Report {
   url: string; host: string; https: boolean; grade: string; score: number; notes: string[]; risk?: Risk;
@@ -607,6 +609,7 @@ async function renderSecurity() {
   const body = $('#sec-body');
   if (secTab === 'breach') { if (!body.querySelector('#pw')) renderBreach(body); return; }
   if (secTab === 'shortcuts') { await renderShortcuts(body); return; }
+  if (secTab === 'extensions') { await renderExtensions(body); return; }
   const r = await api.call<Report>('securityReport');
   const managed = S.organization ? `<div class="managed">Some settings are managed by ${esc(S.organization)}</div>` : S.locked.length ? '<div class="managed">Some settings are managed by your organization</div>' : '';
   if (secTab === 'site') {
@@ -678,6 +681,40 @@ async function renderSecurity() {
     body.querySelector<HTMLButtonElement>('#imp')!.onclick = () => api.call('importSpaces');
     body.querySelector<HTMLButtonElement>('#clear-trail')!.onclick = () => { if (confirm('Clear your entire trail graph?')) api.call('clearTrail'); };
   }
+}
+
+// ───────────────────────────── extensions ─────────────────────────────
+interface ExtRow {
+  id: string; name: string; version: string; description?: string; optionsUrl?: string;
+  level: 'high' | 'medium' | 'low'; findings: { permission: string; level: string; plain: string }[];
+}
+const RISK_LABEL = { high: 'High risk', medium: 'Medium risk', low: 'Low risk' } as const;
+
+async function renderExtensions(body: HTMLElement) {
+  const rows = await api.call<ExtRow[]>('listExtensions');
+  const blocked = !!S.extensionInstallBlocked;
+  const note = blocked ? `<div class="managed">Extension installs are managed by ${esc(S.organization ?? 'your organization')}</div>` : '';
+  const cards = rows.map(x => `<div class="card">
+      <div class="kv"><span><b style="color:var(--fg)">${esc(x.name)}</b> <span class="muted">${esc(x.version)}</span></span>
+        <span class="pill risk-${x.level}">${RISK_LABEL[x.level]}</span></div>
+      ${x.description ? `<div class="muted ext-desc">${esc(x.description)}</div>` : ''}
+      <ul class="notes">${x.findings.map(f => `<li>${esc(f.plain)}</li>`).join('')}</ul>
+      <div class="actions">${x.optionsUrl ? `<button class="btn" data-ext-opt="${esc(x.id)}">Options</button>` : ''}<button class="btn danger" data-ext-rm="${esc(x.id)}" data-ext-name="${esc(x.name)}">Remove</button></div>
+    </div>`).join('');
+  body.innerHTML = `${note}<div class="sec-grid">
+    <div class="card"><h3>Extensions</h3>
+      <p>Install from the Chrome Web Store. Arbor shows what each extension can access before and after you install it.</p>
+      <div class="actions"><button class="btn primary" id="get-ext" ${blocked ? 'disabled' : ''}>Get extensions</button></div>
+    </div>
+    ${cards || '<div class="card"><p class="muted">No extensions yet. Content-script extensions like Dark Reader work today; toolbar-popup extensions (e.g. password managers) are limited for now.</p></div>'}
+  </div>`;
+  body.querySelector<HTMLButtonElement>('#get-ext')!.onclick = () => { void api.call('openWebStore'); closeOverlay(); };
+  body.querySelectorAll<HTMLButtonElement>('[data-ext-opt]').forEach(b => b.onclick = () => { void api.call('openExtensionOptions', b.dataset.extOpt); closeOverlay(); });
+  body.querySelectorAll<HTMLButtonElement>('[data-ext-rm]').forEach(b => b.onclick = async () => {
+    if (!confirm(`Remove “${b.dataset.extName}” from Arbor?`)) return;
+    await api.call('uninstallExtension', b.dataset.extRm);
+    void renderSecurity();
+  });
 }
 
 // ───────────────────────────── keyboard shortcuts ─────────────────────────────
